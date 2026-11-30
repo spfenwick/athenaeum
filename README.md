@@ -1,7 +1,7 @@
 <img src="assets/logos/athenaeum.svg" width="64" alt="">
 
 > [!WARNING]  
-> Do not use this it is in development and currently needs a development build of ZenOS.
+> Do not use this. It is in development and currently needs a development build of ZenOS.
 
 # Athenæum
 
