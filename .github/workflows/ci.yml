@@ -1,0 +1,24 @@
+# Tests every push and pull request. Only the quick tests (scripts/test.sh):
+# tests/athenaeum/run_tests.sh needs a KOReader emulator build, so run it
+# before releasing.
+name: CI
+
+on:
+  push:
+    branches-ignore: [main] # release.yml tests main
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y luajit
+          sh scripts/test.sh
