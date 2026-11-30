@@ -20,5 +20,5 @@ jobs:
       - name: Test
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y luajit
+          sudo apt-get install --no-install-recommends -y luajit lua-filesystem
           sh scripts/test.sh
