@@ -1,11 +1,14 @@
 <img src="assets/logos/athenaeum.svg" width="64" alt="">
 
+> [!WARNING]  
+> Do not use this it is in development and currently needs a development build of ZenOS.
+
 # Athenæum
 
 A KOReader plugin that lists every book in your Calibre-Web Automated
 library in the file browser, downloaded or not. Books not yet downloaded
 ("cloud books") look and sort like real books, with covers, and download
-when you want them. Needs ZenOS. Formerly Cloud library.
+when you want them. Needs ZenOS.
 
 With [Concordance](https://github.com/spfenwick/concordance) installed too,
 it knows what you've read on every device.
@@ -28,10 +31,6 @@ tests/athenaeum/run_tests.sh      # the rest (needs a KOReader emulator build)
 ```
 
 Releases: see [RELEASING.md](RELEASING.md).
-
-Athenæum moved here from
-[spfenwick/koreader-stuff](https://github.com/spfenwick/koreader-stuff),
-with its history; releases up to then are there.
 
 ## License
 
