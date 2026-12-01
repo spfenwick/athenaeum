@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import collections
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -44,7 +43,7 @@ EXTRA = """
         local n = 0
         for _p in pairs(Library.on_device) do n = n + 1 end
         return { ok = true, on_device = n, this = Library.on_device[params.path] == true,
-            enabled = Badge.enabled }
+            enabled = Badge.local_enabled, kind = Badge.kind(params.path) or false }
     end
     if kind == "cl_search" then
         local FileManager = require("apps/filemanager/filemanager")
@@ -52,23 +51,29 @@ EXTRA = """
         local fs = fm.filesearcher
         local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
         if fs.booklist_menu then fs.booklist_menu.close_callback() end
+        -- ZenOS's search, which adds the library sources' books (as its
+        -- search dialog sets it up: see e2e_search.py).
+        local cfg = require("config/manager").get()
+        cfg.features.search = true
+        fs._zen_search_paths = { params.path }
         FileSearcher.search_string = params.query
         FileSearcher.search_path = params.path
         FileSearcher.search_hash = nil
         fs.include_subfolders = true
         fs.case_sensitive = false
         fs.use_patterns = false
-        fs.include_metadata = false
+        fs.include_metadata = true
         require("ui/trapper"):wrap(function() fs:doSearch() end)
         return { ok = true }
     end
     if kind == "cl_search_results" then
         local fs = require("apps/filemanager/filemanager").instance.filesearcher
         local menu = fs.booklist_menu
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local out = {}
         if menu then
             for _i, item in ipairs(menu.item_table or {}) do
-                table.insert(out, { path = item.path, cloud = item._athenaeum == true })
+                table.insert(out, { path = item.path, cloud = Virtual.isVirtual(item.path) })
             end
         end
         local top = UIManager._window_stack[#UIManager._window_stack]
@@ -120,31 +125,14 @@ def main() -> int:
 
     s = harness.Session(args, zd, fx, "badge")
     try:
-        settings = s.ko_home / "settings"
-        (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
-        (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
-        server = {"title": "My eBooks", "url": os.environ["CL_URL"],
-                  "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
-            "home_dir": str(s.library),
-            "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
-                             "folder": str(s.library), "badge_local": True},
-        }) + "\n")
-        s.launches = 1
-        root = s.tmp / "rt1"
-        root.mkdir()
-        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
-                                          args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
-        s.socket = s.tmp / "driver1.sock"
-        s.process = zd.launch(s.runtime, s.ko_home, s.socket, library_dir=s.library,
-                              initialize_settings=False, env_overrides=e2e_covers.FORMA)
-        zd.wait_for_socket(s.socket, timeout=60)
+        harness.write_server_settings(s, harness.server_from_env(), badge_local=True)
+        s.start(initialize_settings=False, env_overrides=e2e_covers.FORMA)
         harness.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(
             s.cmd("athenaeum_visible")), 300, "first sync")
 
-        # Download the book (a real EPUB, with its cover).
-        s.cmd("cl_details_buttons", id=book["uuid"], press=True, row=1, col=2)
+        # Download the book (a real EPUB, with its cover): the sheet's first
+        # row, "Download" (the book has one format).
+        s.cmd("cl_details_buttons", id=book["uuid"], press=True, row=1, col=1)
         st = harness.wait_for(lambda: (lambda r: r if r.get("file") and not r.get("downloading") else None)(
             s.cmd("cl_book_state", id=book["uuid"])), 120, "download")
         path = st["file"]
@@ -188,9 +176,24 @@ def main() -> int:
         report["search_none"], _items = search("zzqxjv", "none")
     finally:
         s.close()
+    badge = report.get("badge_state") or {}
+    found = report.get("search_author") or {}
+    other_found = report.get("search_other") or {}
+    checks = {
+        "downloaded": bool(report.get("file")),
+        "badge_on_the_download": badge.get("this") is True and badge.get("kind") == "local",
+        "shown_in_grid": (report.get("mosaic_image") or {}).get("ok") is True,
+        "shown_in_list": (report.get("list_image_meta") or {}).get("ok") is True,
+        "author_search_local_and_cloud": found.get("local", 0) >= 1 and found.get("cloud", 0) >= 1,
+        "cloud_only_search_has_results": other_found.get("cloud", 0) >= 1 and not other_found.get("message"),
+        "cloud_result_tap_shows_details": report.get("tap_details_shown") is True,
+        "no_match_no_results": (report.get("search_none") or {}).get("results", 1) == 0,
+    }
+    report["checks"] = checks
+    report["all_passed"] = all(checks.values())
     (args.out / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
-    return 0
+    return 0 if report["all_passed"] else 1
 
 
 if __name__ == "__main__":

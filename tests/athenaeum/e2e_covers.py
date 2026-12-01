@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -44,8 +43,11 @@ EXTRA = """
             local e = w.entry
             if type(e) == "table" and e.path and type(w.dimen) == "table" and w.dimen.x then
                 local b = Virtual.by_path[e.path]
+                -- A downloaded cover is in cover_file (b.cover is false when
+                -- it couldn't be decoded).
                 items[#items + 1] = { path = e.path, virtual = b ~= nil,
-                    cover = b and b.cover ~= nil or false, failed = b and b.cover_failed ~= nil or false }
+                    cover = b and b.cover_file ~= nil and b.cover ~= false or false,
+                    failed = b and b.cover_failed ~= nil or false }
             end
             for _i, c in ipairs(w) do walk(c, depth + 1) end
         end
@@ -75,18 +77,6 @@ def main() -> int:
     s = harness.Session(args, zd, fx, "covers")
     report: dict = {}
 
-    def launch() -> None:
-        s.launches += 1
-        root = s.tmp / f"rt{s.launches}"
-        root.mkdir()
-        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
-                                          args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
-        s.socket = s.tmp / f"driver{s.launches}.sock"
-        s.started_at = time.monotonic()
-        s.process = zd.launch(s.runtime, s.ko_home, s.socket, library_dir=s.library,
-                              initialize_settings=False, env_overrides=FORMA)
-        zd.wait_for_socket(s.socket, timeout=60)
-
     def visible() -> dict:
         return s.cmd("athenaeum_visible")
 
@@ -100,10 +90,13 @@ def main() -> int:
             return None
         try:
             v = harness.wait_for(done, timeout, label)
+            finished = True
         except TimeoutError:
             v = visible()
+            finished = False
         cloud = [i for i in v.get("items", []) if i["virtual"]]
         return {
+            "done": finished,
             "seconds": round(time.monotonic() - started, 1),
             "cloud_on_screen": len(cloud),
             "with_cover": sum(1 for i in cloud if i["cover"]),
@@ -113,19 +106,8 @@ def main() -> int:
         }
 
     try:
-        settings = s.ko_home / "settings"
-        (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
-        (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
-        server = {"title": "My eBooks", "url": os.environ["CL_URL"],
-                  "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
-            "home_dir": str(s.library),
-            "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
-                             "folder": str(s.library)},
-        }) + "\n")
-        s.launches = 0
-        launch()
+        harness.write_server_settings(s, harness.server_from_env())
+        s.start(initialize_settings=False, env_overrides=FORMA)
 
         started = time.monotonic()
         def synced():
@@ -170,7 +152,7 @@ def main() -> int:
         report["quit"] = s.quit()
 
         # Restart: covers come from disk.
-        launch()
+        s.start(env_overrides=FORMA)
         time.sleep(2)
         s.cmd("set_library_display_mode", mode="mosaic_image")
         report["restart_page1"] = wait_covers("covers after restart", 30)
@@ -181,9 +163,19 @@ def main() -> int:
         report["restart_timings_text"] = s.cmd("athenaeum_timings").get("text")
     finally:
         s.close()
+    checks = {
+        "first_sync": bool(report.get("first_sync")),
+        "grid_page1_covers": report.get("grid_page1", {}).get("done") is True,
+        "grid_page2_covers": report.get("grid_page2", {}).get("done") is True,
+        "list_covers": report.get("list_page1", {}).get("done") is True,
+        "prefetch_finished": "error" not in report.get("prefetch", {"error": "not reached"}),
+        "covers_from_disk_after_restart": report.get("restart_page1", {}).get("done") is True,
+    }
+    report["checks"] = checks
+    report["all_passed"] = all(checks.values())
     (args.out / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
-    return 0
+    return 0 if report["all_passed"] else 1
 
 
 if __name__ == "__main__":
