@@ -81,7 +81,7 @@ BOOKS = [
 EXTRA = """
     if kind == "sp_seed" then
         local Library = package.loaded["athenaeum/library"]
-        local Store = require("athenaeum/store")
+        local Store = require("athenaeum/catalog/store")
         local store = Store.open(Library.dbPath(Library.server()), false)
         store:upsertBooks(params.books, 1)
         store:close()
@@ -90,7 +90,7 @@ EXTRA = """
     end
     if kind == "sp_state" then
         local Library = package.loaded["athenaeum/library"]
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local rh = require("readhistory")
         local hist = {}
         for _i, e in ipairs(rh.hist) do
@@ -104,7 +104,7 @@ EXTRA = """
         local s = Library.settings()
         return { ok = true, loaded = Library.isLoaded() or false, cloud = cloud, matched = matched,
             hist = hist, history_cloud = s.history_cloud or {},
-            downloading = package.loaded["athenaeum/downloads"].busy() or false }
+            downloading = package.loaded["athenaeum/folder/downloads"].busy() or false }
     end
     if kind == "sp_download" then
         return { ok = package.loaded["athenaeum/library"].download(params.id) == true }

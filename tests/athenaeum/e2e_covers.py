@@ -24,7 +24,7 @@ FORMA = {"EMULATE_READER_W": "1440", "EMULATE_READER_H": "1920", "EMULATE_READER
 
 EXTRA = """
     if kind == "athenaeum_timings" then
-        local Timing = package.loaded["athenaeum/timing"]
+        local Timing = package.loaded["athenaeum/support/timing"]
         local text = Timing.text()
         if params.show then
             UIManager:show(require("ui/widget/textviewer"):new{
@@ -33,8 +33,8 @@ EXTRA = """
         return { ok = true, text = text }
     end
     if kind == "athenaeum_visible" then
-        local Virtual = package.loaded["athenaeum/virtual"]
-        local Covers = package.loaded["athenaeum/covers"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
+        local Covers = package.loaded["athenaeum/catalog/covers"]
         local Library = package.loaded["athenaeum/library"]
         local FileManager = require("apps/filemanager/filemanager")
         local fc = FileManager.instance and FileManager.instance.file_chooser

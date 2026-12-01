@@ -11,9 +11,9 @@ G_defaults = require("luadefaults"):open()
 G_reader_settings = require("luasettings"):open(DB .. ".settings.lua")
 package.path = REPO .. "/athenaeum.koplugin/?.lua;" .. package.path
 
-local Store = require("athenaeum/store")
-local Sync = require("athenaeum/sync")
-local Http = require("athenaeum/http")
+local Store = require("athenaeum/catalog/store")
+local Sync = require("athenaeum/catalog/sync")
+local Http = require("athenaeum/catalog/http")
 local time = require("ui/time")
 
 local server = { url = os.getenv("CL_URL"), username = os.getenv("CL_USER"), password = os.getenv("CL_PASS") }

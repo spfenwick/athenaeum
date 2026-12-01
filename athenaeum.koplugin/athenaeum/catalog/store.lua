@@ -208,7 +208,7 @@ end
 --- Inserts or updates parsed feed books (see feed.lua). Returns how many
 -- weren't in the store before.
 function Store:upsertBooks(books, seen)
-    local normalize = require("athenaeum/matcher").normalize
+    local normalize = require("athenaeum/folder/matcher").normalize
     local exists = self.conn:prepare("SELECT 1 FROM books WHERE uuid = ?;")
     local stmt = self.conn:prepare(UPSERT)
     local added = 0
@@ -311,7 +311,7 @@ end
 --- Fills match_title and match_author where missing (rows from before
 -- schema 5). Returns how many were filled.
 function Store:fillMatchKeys()
-    local normalize = require("athenaeum/matcher").normalize
+    local normalize = require("athenaeum/folder/matcher").normalize
     local rows = {}
     local stmt = self.conn:prepare("SELECT uuid, title, authors FROM books WHERE match_title IS NULL;")
     for row in stmt:rows() do

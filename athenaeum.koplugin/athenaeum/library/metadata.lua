@@ -22,8 +22,8 @@ brought up to date after each load (Library.refreshCatalogMetadata).
 
 local logger = require("logger")
 
-local Guard = require("athenaeum/guard")
-local ZenSource = require("athenaeum/zenos_source")
+local Guard = require("athenaeum/support/guard")
+local ZenSource = require("athenaeum/zenos/zenos_source")
 local Library = require("athenaeum/library")
 
 local catalogIdForFile = Library.catalogIdForFile

@@ -30,6 +30,16 @@ scripts/test.sh                   # quick tests: syntax, the updater, settings
 tests/athenaeum/run_tests.sh      # the rest (needs a KOReader emulator build)
 ```
 
+The plugin's modules, in `athenaeum.koplugin/athenaeum/`:
+
+| Folder | What's there |
+|---|---|
+| `library.lua`, `library/` | Library: ties the rest together (loading, deletes, downloads, syncs, Concordance, menus) |
+| `catalog/` | the server side: OPDS feeds, HTTP, the catalog database, covers (mostly run in subprocesses) |
+| `folder/` | the library folder: matching files to books, file names, downloads |
+| `zenos/` | what KOReader and ZenOS show: cloud entries, history, the book source, badges, the details sheet |
+| `support/` | shared plumbing: error guard, settings, timings, subprocesses, the updater |
+
 Releases: see [RELEASING.md](RELEASING.md).
 
 ## License

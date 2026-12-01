@@ -7,10 +7,10 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local Badge = require("athenaeum/badge")
-local Downloads = require("athenaeum/downloads")
-local Guard = require("athenaeum/guard")
-local Timing = require("athenaeum/timing")
+local Badge = require("athenaeum/zenos/badge")
+local Downloads = require("athenaeum/folder/downloads")
+local Guard = require("athenaeum/support/guard")
+local Timing = require("athenaeum/support/timing")
 local Library = require("athenaeum/library")
 
 local openStore, showCatalog, jobName = Library.openStore, Library.showCatalog, Library.jobName
@@ -27,7 +27,7 @@ end
 local function statusRow(id, full, close)
     local Identity = Library.identity()
     if not (Identity and type(Identity.setBookState) == "function") then return nil end
-    local Details = require("athenaeum/details")
+    local Details = require("athenaeum/zenos/details")
     local arrow = Details.icon("arrow_right")
     return {{
         text = Details.label("read_status", _("Read status")) .. (arrow and "  " .. arrow or ""),
@@ -45,7 +45,7 @@ end
 -- one format per row, the preferred first (Downloads.choices). Choosing one
 -- closes the menu (close_menu) and downloads that format.
 function Library.formatRows(id, choices, close_menu)
-    local Details = require("athenaeum/details")
+    local Details = require("athenaeum/zenos/details")
     local busy = Downloads.isQueued(id)
     local rows = {}
     for _i, c in ipairs(choices) do
@@ -66,7 +66,7 @@ end
 -- than one format has a "Download ›" row opening a menu of them, as ZenOS
 -- puts choices behind a row; "Download & read" takes the preferred one.
 function Library.detailsButtons(id, full, close)
-    local Details = require("athenaeum/details")
+    local Details = require("athenaeum/zenos/details")
     local choices = Downloads.choices(full and full.formats)
     local busy = Downloads.isQueued(id)
     local first = choices[1]
@@ -347,7 +347,7 @@ function Library.menuEntry(plugin)
             })
             if plugin then
                 items[#items].separator = true
-                for _i, item in ipairs(require("athenaeum/updater").menuItems(plugin)) do
+                for _i, item in ipairs(require("athenaeum/support/updater").menuItems(plugin)) do
                     table.insert(items, item)
                 end
             end

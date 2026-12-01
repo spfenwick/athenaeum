@@ -41,7 +41,7 @@ EXTRA = """
     end
     if kind == "cl_badge_state" then
         local Library = package.loaded["athenaeum/library"]
-        local Badge = package.loaded["athenaeum/badge"]
+        local Badge = package.loaded["athenaeum/zenos/badge"]
         local n = 0
         for _p in pairs(Library.on_device) do n = n + 1 end
         return { ok = true, on_device = n, this = Library.on_device[params.path] == true,

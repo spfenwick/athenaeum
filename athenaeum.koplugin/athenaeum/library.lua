@@ -1,8 +1,8 @@
 --[[
 Ties the pieces together: settings, the catalog store, matching local
 files, the virtual entries shown in the file browser, deletes and
-downloads. The rest of Library is in four more files, each adding its
-functions to this table:
+downloads. The rest of Library is in library/, each file adding its
+functions to this table (and loaded by this one, never on its own):
   jobs.lua         syncs, folder checks and cover downloads, in the
                    background, and when they run on their own
   concordance.lua  what Concordance knows of the books (status, rating,
@@ -10,9 +10,11 @@ functions to this table:
   metadata.lua     downloaded books shown with the catalog's metadata
   menu.lua         the Tools menu, the Status page, the details sheet's
                    buttons
+Concordance finds this module as package.loaded["athenaeum/library"]: keep
+its name.
 
 Settings (settings/athenaeum/settings.lua for the folder, shared.lua for
-the rest; see settings.lua):
+the rest; see support/settings.lua):
   server     { url, username } of one of KOReader's OPDS catalogs
   folder     library folder (default: KOReader's download folder, else home)
   quick_sync  automatic quick sync, when the file browser opens, on wake-up
@@ -38,18 +40,18 @@ local util = require("util")
 local _ = require("gettext")
 local T = ffiutil.template
 
-local Badge = require("athenaeum/badge")
-local Covers = require("athenaeum/covers")
-local Downloads = require("athenaeum/downloads")
-local ZenSource = require("athenaeum/zenos_source")
-local Guard = require("athenaeum/guard")
-local History = require("athenaeum/history")
-local Matcher = require("athenaeum/matcher")
-local Names = require("athenaeum/names")
-local Settings = require("athenaeum/settings")
-local Store = require("athenaeum/store")
-local Timing = require("athenaeum/timing")
-local Virtual = require("athenaeum/virtual")
+local Badge = require("athenaeum/zenos/badge")
+local Covers = require("athenaeum/catalog/covers")
+local Downloads = require("athenaeum/folder/downloads")
+local ZenSource = require("athenaeum/zenos/zenos_source")
+local Guard = require("athenaeum/support/guard")
+local History = require("athenaeum/zenos/history")
+local Matcher = require("athenaeum/folder/matcher")
+local Names = require("athenaeum/folder/names")
+local Settings = require("athenaeum/support/settings")
+local Store = require("athenaeum/catalog/store")
+local Timing = require("athenaeum/support/timing")
+local Virtual = require("athenaeum/zenos/virtual")
 
 local Library = {
     job = nil,          -- running sync: { pid, fd, mode, started }
@@ -537,7 +539,7 @@ function Library.download(id, opts)
         notify(T(_("Athenæum: already downloading %1."), book.title or id))
         return false
     end
-    local url = require("athenaeum/sync").resolve(server.url, format.href)
+    local url = require("athenaeum/catalog/sync").resolve(server.url, format.href)
     local function go()
         local name = Library.downloadName(id, book, format.ext, folder)
         local path = folder .. "/" .. name
@@ -628,10 +630,10 @@ function Library.downloaded(book, result, opts)
 end
 
 -- The rest of Library.
-require("athenaeum/jobs")
-require("athenaeum/concordance")
-require("athenaeum/metadata")
-require("athenaeum/menu")
+require("athenaeum/library/jobs")
+require("athenaeum/library/concordance")
+require("athenaeum/library/metadata")
+require("athenaeum/library/menu")
 
 -- How the other modules reach the library: they're given these hooks
 -- rather than requiring it.

@@ -43,7 +43,7 @@ EXTRA_COMMANDS = """
             lua_kb = math.floor(collectgarbage("count")) }
     end
     if kind == "athenaeum_set_catalog" and type(params.fixture) == "string" then
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         if not Virtual then return { ok = false, error = "plugin not loaded" } end
         local data = dofile(params.fixture)
         local started = require("ui/time").now()

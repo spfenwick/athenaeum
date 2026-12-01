@@ -15,9 +15,9 @@ local Dispatcher = require("dispatcher")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local _ = require("gettext")
-local Virtual = require("athenaeum/virtual")
+local Virtual = require("athenaeum/zenos/virtual")
 local Library = require("athenaeum/library")
-local Updater = require("athenaeum/updater")
+local Updater = require("athenaeum/support/updater")
 
 local Athenaeum = WidgetContainer:extend{
     name = "athenaeum",
@@ -52,7 +52,7 @@ function Athenaeum:init()
     if first then
         Virtual.details = Library.bookDetails
         if not Virtual.install() then
-            local Guard = require("athenaeum/guard")
+            local Guard = require("athenaeum/support/guard")
             if Guard.zenos_missing then
                 local UIManager = require("ui/uimanager")
                 UIManager:nextTick(function()
@@ -64,7 +64,7 @@ function Athenaeum:init()
         end
         Library.installDeleteHooks()
         Library.installCatalogMetadataHook()
-        if Virtual.installed and require("athenaeum/guard").ok("library") then Library.installHistory() end
+        if Virtual.installed and require("athenaeum/support/guard").ok("library") then Library.installHistory() end
     end
     -- Not in tests: an update prompt would get in their way.
     if not fixturePath() then Updater.scheduleCheck(self) end
@@ -77,7 +77,7 @@ function Athenaeum:init()
             fixture.books)
         return
     end
-    require("athenaeum/guard").call("jobs", Library.onFileManagerReady)
+    require("athenaeum/support/guard").call("jobs", Library.onFileManagerReady)
 end
 
 function Athenaeum:addToMainMenu(menu_items)
@@ -86,18 +86,18 @@ end
 
 function Athenaeum:onNetworkConnected()
     if not self.ui.document then
-        require("athenaeum/guard").call("jobs", Library.onNetworkConnected)
+        require("athenaeum/support/guard").call("jobs", Library.onNetworkConnected)
     end
 end
 
 function Athenaeum:onResume()
     if not self.ui.document then
-        require("athenaeum/guard").call("jobs", Library.onResume)
+        require("athenaeum/support/guard").call("jobs", Library.onResume)
     end
 end
 
 function Athenaeum:onAthenaeumSync()
-    require("athenaeum/guard").call("jobs", Library.sync, "quick")
+    require("athenaeum/support/guard").call("jobs", Library.sync, "quick")
     return true
 end
 
