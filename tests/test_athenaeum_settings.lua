@@ -15,8 +15,6 @@ local function check(cond, msg)
 end
 local function eq(a, b, msg) check(a == b, msg .. ": expected " .. tostring(b) .. ", got " .. tostring(a)) end
 
-local function exists(path) return lfs.attributes(path, "mode") ~= nil end
-
 local root = os.tmpname()
 os.remove(root)
 lfs.mkdir(root)

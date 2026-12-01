@@ -278,15 +278,15 @@ do
         eq(f("u"), "body", "network error, then the server answers: the body")
         check(calls == 2 and slept[1] == 5, "tried again after 5 seconds")
         answers = { { nil, "Network error: timeout", "network" } }
-        local body, err, kind = f("u")
+        local body, _err, kind = f("u")
         check(body == nil and kind == "network" and calls == 3 and #slept == 1,
             "only once per job: the next network error is returned at once")
         f = Http.retrying(fetch, 5, sleep)
         answers = { { nil, "Request failed: 500", "http" } }
-        body, err, kind = f("u")
+        kind = select(3, f("u"))
         check(kind == "http" and calls == 4 and #slept == 1, "a server error isn't tried again")
         answers = { { nil, "not modified", "not_modified" } }
-        body, err, kind = f("u")
+        kind = select(3, f("u"))
         check(kind == "not_modified" and calls == 5 and #slept == 1, "nor a 304")
     end
 

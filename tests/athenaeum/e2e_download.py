@@ -17,7 +17,6 @@ Downloads two small books into a temporary folder (deleted afterwards).
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import time
@@ -95,19 +94,7 @@ EXTRA = """
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--koreader", type=Path, required=True)
-    parser.add_argument("--zenos", type=Path, required=True)
-    parser.add_argument("--catalog", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--keep", action="store_true")
-    args = parser.parse_args()
-    args.koreader, args.zenos = args.koreader.resolve(), args.zenos.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(args.zenos / "spec/python"))
-    import fixtures as fx  # noqa: E402
-    import zen_driver as zd  # noqa: E402
-    harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + e2e_covers.EXTRA + EXTRA
+    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, e2e_covers.EXTRA, EXTRA, catalog=True)
 
     catalog = json.loads(args.catalog.read_text())
     small = sorted((b for b in catalog if len(b["formats"]) == 1 and "epub" in b["formats"][0]["type"]

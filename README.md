@@ -26,7 +26,7 @@ asking first by default).
 ## Development
 
 ```sh
-scripts/test.sh                   # quick tests: syntax, the updater, settings
+scripts/test.sh                   # quick tests: syntax, lint (luacheck), the updater, settings
 tests/athenaeum/run_tests.sh      # the rest (needs a KOReader emulator build)
 ```
 

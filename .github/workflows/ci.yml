@@ -1,4 +1,5 @@
-# Tests every push and pull request. Only the quick tests (scripts/test.sh):
+# Tests every push and pull request. Only the quick tests (scripts/test.sh,
+# lint included):
 # tests/athenaeum/run_tests.sh needs a KOReader emulator build, so run it
 # before releasing.
 name: CI
@@ -20,5 +21,5 @@ jobs:
       - name: Test
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y luajit lua-filesystem
-          sh scripts/test.sh
+          sudo apt-get install --no-install-recommends -y luajit lua-filesystem lua-check
+          sh scripts/test.sh # includes luacheck, installed above

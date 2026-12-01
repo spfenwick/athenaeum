@@ -570,7 +570,6 @@ end
 
 do
     local ZenSource = require("athenaeum/zenos/zenos_source")
-    local Settings = require("athenaeum/support/settings")
     local db = { getGroupedByTags = function() return {} end }
     local orig_tags = db.getGroupedByTags
     package.loaded["common/db_bookinfo"] = db
