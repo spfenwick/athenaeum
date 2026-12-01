@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -57,9 +56,10 @@ EXTRA = """
     end
     if kind == "cl_details" then
         local Virtual = package.loaded["athenaeum/zenos/virtual"]
-        local path = Virtual.folder .. "/cloud-" .. params.id .. ".epub"
-        Virtual.showDetails(path)
-        return { ok = true, shown = Virtual.by_path[path] ~= nil }
+        local book = Virtual.by_id[params.id]
+        if not book then return { ok = false, error = "not a cloud book" } end
+        Virtual.showDetails(book.path)
+        return { ok = true, path = book.path }
     end
     if kind == "cl_details_buttons" then
         local Library = package.loaded["athenaeum/library"]
@@ -77,12 +77,15 @@ EXTRA = """
         local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local Library = package.loaded["athenaeum/library"]
         local Downloads = package.loaded["athenaeum/folder/downloads"]
-        local path = Virtual.folder .. "/cloud-" .. params.id .. ".epub"
         local file = Library.matched and Library.matched[params.id]
+        local details = Library.bookDetails(params.id)
         local lfs = require("libs/libkoreader-lfs")
         local ReaderUI = package.loaded["apps/reader/readerui"]
-        return { ok = true, cloud_entry = Virtual.by_path[path] ~= nil, file = file or false,
+        -- A cloud book is in Virtual.by_id; once downloaded, it's a matched
+        -- file at the same path.
+        return { ok = true, cloud_entry = Virtual.by_id[params.id] ~= nil, file = file or false,
             file_mtime = file and lfs.attributes(file, "modification") or false,
+            added = details and details.added or false,
             downloading = Downloads.busy(),
             reader_open = ReaderUI ~= nil and ReaderUI.instance ~= nil,
             reader_file = ReaderUI and ReaderUI.instance and ReaderUI.instance.document
@@ -116,27 +119,8 @@ def main() -> int:
 
     s = harness.Session(args, zd, fx, "dl")
     try:
-        settings = s.ko_home / "settings"
-        (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
-        (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
-        server = {"title": "My eBooks", "url": os.environ["CL_URL"],
-                  "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
-            "home_dir": str(s.library),
-            "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
-                             "folder": str(s.library)},
-        }) + "\n")
-        s.launches = 1
-        root = s.tmp / "rt1"
-        root.mkdir()
-        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
-                                          args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
-        s.socket = s.tmp / "driver1.sock"
-        s.started_at = time.monotonic()
-        s.process = zd.launch(s.runtime, s.ko_home, s.socket, library_dir=s.library,
-                              initialize_settings=False, env_overrides=e2e_covers.FORMA)
-        zd.wait_for_socket(s.socket, timeout=60)
+        harness.write_server_settings(s, harness.server_from_env())
+        s.start(initialize_settings=False, env_overrides=e2e_covers.FORMA)
 
         def visible():
             return s.cmd("athenaeum_visible")
@@ -173,7 +157,7 @@ def main() -> int:
         report["after_connect_screenshot"] = s.shot("after-connect")
 
         # 2. Details sheet and Download.
-        s.cmd("cl_details", id=book_a["uuid"])
+        report["cloud_path"] = s.cmd("cl_details", id=book_a["uuid"]).get("path")
         time.sleep(1)
         report["details_screenshot"] = s.shot("details")
         s.cmd("athenaeum_close_top")
@@ -186,8 +170,9 @@ def main() -> int:
         report["download"] = {
             "seconds": round(time.monotonic() - started, 1),
             "file": st["file"].rsplit("/", 1)[-1],
+            "at_cloud_path": st["file"] == report["cloud_path"],
             "cloud_entry_gone": not st["cloud_entry"],
-            "file_dated_when_added": st["file_mtime"],
+            "file_dated_when_added": st["file_mtime"] == st["added"],
             "file_size": Path(st["file"]).stat().st_size,
         }
         report["listing_after"] = s.listing().get("cache")
@@ -198,6 +183,7 @@ def main() -> int:
         st = harness.wait_for(lambda: (lambda r: r if r.get("reader_open") else None)(
             s.cmd("cl_book_state", id=book_b["uuid"])), 120, "download & read")
         report["download_and_read"] = {"reader_file": str(st["reader_file"]).rsplit("/", 1)[-1],
+                                       "opened_the_download": bool(st["file"]) and st["reader_file"] == st["file"],
                                        "cloud_entry_gone": not st["cloud_entry"]}
         time.sleep(2)
         report["reader_screenshot"] = s.shot("reader")
@@ -206,9 +192,25 @@ def main() -> int:
                                       if "download" in line.lower() or "DOWNLOAD" in line][:6]
     finally:
         s.close()
+    dl = report.get("download") or {}
+    dr = report.get("download_and_read") or {}
+    buttons = report.get("details_buttons") or []
+    checks = {
+        "covers_arrive_after_wifi": "error" not in report.get("after_connect", {"error": "not reached"}),
+        "download_buttons": any(b.endswith("Download") for b in buttons)
+        and any(b.endswith("Download & read") for b in buttons),
+        "download_at_cloud_path": dl.get("at_cloud_path") is True,
+        "download_not_a_cloud_book": dl.get("cloud_entry_gone") is True,
+        "download_dated_when_added": dl.get("file_dated_when_added") is True,
+        "download_not_empty": (dl.get("file_size") or 0) > 0,
+        "download_and_read_opens_it": dr.get("opened_the_download") is True,
+        "download_and_read_not_a_cloud_book": dr.get("cloud_entry_gone") is True,
+    }
+    report["checks"] = checks
+    report["all_passed"] = all(checks.values())
     (args.out / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
-    return 0
+    return 0 if report["all_passed"] else 1
 
 
 if __name__ == "__main__":

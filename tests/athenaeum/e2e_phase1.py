@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import zipfile
@@ -30,11 +29,23 @@ EXTRA = """
         local Library = package.loaded["athenaeum/library"]
         local FileManager = require("apps/filemanager/filemanager")
         local fc = FileManager.instance and FileManager.instance.file_chooser
-        local present = {}
-        for _i, p in ipairs(params.paths or {}) do present[p] = Virtual.by_path[p] ~= nil end
+        -- For each catalog ID asked about: a cloud book, or a matched file.
+        local cloud, matched = {}, {}
+        for _i, id in ipairs(params.ids or {}) do
+            cloud[id] = Virtual.by_id[id] ~= nil
+            matched[id] = Library.matched and Library.matched[id] or false
+        end
+        local files, first_cloud = {}, false
+        for _i, item in ipairs(fc and fc.item_table or {}) do
+            if item.is_file then
+                files[#files + 1] = item.path
+                if not first_cloud and Virtual.by_path[item.path] then first_cloud = item.path end
+            end
+        end
         return { ok = true, cloud = #Virtual.books, stats = Library.stats,
             syncing = Library.job ~= nil, last_result = Library.last_result,
-            present = present, items = fc and #(fc.item_table or {}) or 0,
+            is_cloud = cloud, matched = matched, files = files, first_cloud = first_cloud,
+            items = fc and #(fc.item_table or {}) or 0,
             cache = fc and fc._zen_last_item_table_cache_result,
             last_details = rawget(_G, "__ATHENAEUM_LAST_DETAILS") }
     end
@@ -87,33 +98,13 @@ def main() -> int:
         for ch in '/\\:*?"<>|':
             pdf_name = pdf_name.replace(ch, "_")
         (lib / pdf_name).write_bytes(b"%PDF-1.4\n")
-        settings = s.ko_home / "settings"
-        (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
-        (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
-        server = {"title": "My eBooks", "url": os.environ["CL_URL"],
-                  "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
-            "home_dir": str(lib),
-            "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
-                             "folder": str(lib)},
-        }) + "\n")
-        s.launches = 1  # settings written above; don't let the driver overwrite them
-        runtime_root = s.tmp / "rt1"
-        runtime_root.mkdir()
-        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
-                                          args.zenos / "spec/python/zen_ui_test_driver.koplugin",
-                                          runtime_root)
-        s.socket = s.tmp / "driver1.sock"
-        s.started_at = time.monotonic()
-        s.process = zd.launch(s.runtime, s.ko_home, s.socket, library_dir=lib, initialize_settings=False)
-        zd.wait_for_socket(s.socket, timeout=60)
+        harness.write_server_settings(s, harness.server_from_env())
+        s.start(initialize_settings=False)  # keep the settings written above
 
-        virtual = lambda b: f"{lib}/cloud-{b['uuid']}.epub"
-        paths = [virtual(epub_book), virtual(pdf_book), virtual(catalog[0]), virtual(catalog[-1])]
+        ids = [epub_book["uuid"], pdf_book["uuid"], catalog[0]["uuid"], catalog[-1]["uuid"]]
 
         def state():
-            return s.cmd("athenaeum_library_state", paths=paths)
+            return s.cmd("athenaeum_library_state", ids=ids)
 
         st = state()
         report["at_start"] = {k: st.get(k) for k in ("cloud", "syncing", "stats")}
@@ -124,13 +115,17 @@ def main() -> int:
             return r if done else None
         st = harness.wait_for(lambda: synced(state()), 300, "automatic sync")
         report["sync_seconds"] = round(time.monotonic() - started, 1)
-        report["after_sync"] = {k: st.get(k) for k in ("cloud", "stats", "last_result", "present", "items", "cache")}
+        report["after_sync"] = {k: st.get(k) for k in ("cloud", "stats", "last_result", "is_cloud", "matched",
+                                                        "items", "cache")}
+        files = st.get("files") or []
+        report["after_sync"]["files"] = len(files)
+        report["after_sync"]["distinct_files"] = len(set(files))
         s.cmd("set_library_display_mode", mode="list_image_meta")
         time.sleep(1)
         report["list_screenshot"] = s.shot("list")
         # The details sheet for a cloud book on the first page.
-        listing = s.listing()
-        first_cloud = next((p for p in listing.get("files", []) if "/cloud-" in p), None)
+        first_cloud = state().get("first_cloud")
+        report["first_cloud"] = first_cloud
         if first_cloud:
             s.cmd("tap_file_chooser_item", path=first_cloud)
             time.sleep(1)
@@ -145,11 +140,28 @@ def main() -> int:
                               120, "reload after restart")
         report["after_restart"] = {k: st.get(k) for k in ("cloud", "stats", "last_result", "cache")}
     finally:
-        report["log_errors"] = []
         s.close()
+    after = report.get("after_sync") or {}
+    result = after.get("last_result") or {}
+    is_cloud, matched = after.get("is_cloud") or {}, after.get("matched") or {}
+    local_files = 4  # Alpha, Zulu, "my copy.epub" and the PDF
+    checks = {
+        "synced_by_itself": bool(result.get("sync")) and not result.get("error"),
+        "epub_matched_by_uuid": bool(matched.get(epub_book["uuid"])) and not is_cloud.get(epub_book["uuid"]),
+        "pdf_matched_by_name": bool(matched.get(pdf_book["uuid"])) and not is_cloud.get(pdf_book["uuid"]),
+        "other_books_are_cloud_books": all(is_cloud.get(b["uuid"]) for b in (catalog[0], catalog[-1])
+                                           if b["uuid"] not in (epub_book["uuid"], pdf_book["uuid"])),
+        "no_book_listed_twice": after.get("files") == after.get("distinct_files")
+        and after.get("files") == (after.get("cloud") or 0) + local_files,
+        "details_for_a_cloud_book": bool(report.get("first_cloud"))
+        and report.get("details_for") == report.get("first_cloud"),
+        "same_books_after_restart": (report.get("after_restart") or {}).get("cloud") == after.get("cloud"),
+    }
+    report["checks"] = checks
+    report["all_passed"] = all(checks.values())
     (args.out / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
-    return 0
+    return 0 if report["all_passed"] else 1
 
 
 if __name__ == "__main__":
