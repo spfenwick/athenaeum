@@ -11,8 +11,8 @@ local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local Virtual = require("athenaeum/virtual")
-local ZenSource = require("athenaeum/zenos_source")
+local Virtual = require("athenaeum/zenos/virtual")
+local ZenSource = require("athenaeum/zenos/zenos_source")
 local Library = require("athenaeum/library")
 
 local notify, catalogIdForFile = Library.notify, Library.catalogIdForFile
@@ -192,7 +192,7 @@ local STATUS_ICON = { unread = "status", reading = "reading", abandoned = "on_ho
 function Library.statusRows(id, full, close_menu)
     local Identity = Library.identity()
     if not (Identity and type(Identity.setBookState) == "function") then return nil end
-    local Details = require("athenaeum/details")
+    local Details = require("athenaeum/zenos/details")
     local check = Details.icon("check") or "✓"
     local st = Library.bookState(id) or {}
     local info = { title = full and full.title, authors = full and full.authors }

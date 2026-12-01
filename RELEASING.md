@@ -2,7 +2,7 @@
 
 Releases are tagged `vX.Y.Z`, with `version` in `athenaeum.koplugin/_meta.lua`.
 Installed copies update themselves from them with the plugin's updater
-(`athenaeum/updatecore.lua`): once a day when online (off / notify /
+(`athenaeum/support/updatecore.lua`): once a day when online (off / notify /
 install, in Athenæum's menu), or on "Check for updates".
 
 ## Publishing a release
@@ -27,7 +27,7 @@ is up.
 
 ## The updater
 
-`athenaeum/updatecore.lua` started as the updater shared by the plugins in
+`athenaeum/support/updatecore.lua` started as the updater shared by the plugins in
 spfenwick/koreader-stuff; Athenæum now keeps its own copy, and Concordance
 its own. Its module name stays Athenæum's own, since plugins share Lua's
 module cache.

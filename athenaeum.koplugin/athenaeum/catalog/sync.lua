@@ -15,8 +15,8 @@ Calibre-Web's OPDS entries have no series and no last-modified date, so:
 - edits to existing books are only picked up by a full sync.
 ]]
 
-local Feed = require("athenaeum/feed")
-local Timing = require("athenaeum/timing")
+local Feed = require("athenaeum/catalog/feed")
+local Timing = require("athenaeum/support/timing")
 
 local Sync = {}
 Sync.__index = Sync
@@ -168,7 +168,7 @@ function Sync:full()
     local seen, added = 0, 0
     local store = self.store
     local t_books = self.clock()
-    local ok, perr = self:eachPage(e.all, function(feed, page)
+    local ok, perr = self:eachPage(e.all, function(feed)
         local res = self:timed("database", function()
             store:begin()
             local ok_tx, n = pcall(store.upsertBooks, store, feed.books, stamp)
@@ -215,7 +215,7 @@ function Sync:syncSeries(series_url, stamp)
     end)
     if not ok then return nil, err end
     local in_series = 0
-    for i, s in ipairs(list) do
+    for _i, s in ipairs(list) do
         local position = 0
         local url = Sync.resolve(series_url, s.href)
         store:begin()

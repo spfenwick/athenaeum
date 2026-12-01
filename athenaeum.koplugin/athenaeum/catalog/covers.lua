@@ -72,8 +72,8 @@ function Covers.download(fetch, root, store, dir, books, opts)
     opts = opts or {}
     local now = opts.now or os.time
     local measure = opts.image_size or imageSize
-    local resolve = require("athenaeum/sync").resolve
-    local clock = require("athenaeum/timing").clock
+    local resolve = require("athenaeum/catalog/sync").resolve
+    local clock = require("athenaeum/support/timing").clock
     local result = { fetched = 0, failed = 0, unchanged = 0, results = {} }
     local t_start = clock()
     local spent = { network = 0, reading = 0, saving = 0, bytes = 0 }
@@ -260,7 +260,7 @@ end
 function Covers.canFetch()
     if not (Covers.config and Covers.config.server) then return false end
     -- Guard's "sync": KOReader's subprocess and network functions.
-    if not require("athenaeum/guard").ok("sync") then return false end
+    if not require("athenaeum/support/guard").ok("sync") then return false end
     local NetworkMgr = require("ui/network/manager")
     return NetworkMgr:isConnected() and true or false
 end
@@ -274,9 +274,9 @@ local function start(books)
     if not cfg or #books == 0 then return false end
     local list = {}
     for _i, b in ipairs(books) do table.insert(list, { id = b.id, href = b.cover_href }) end
-    local pid, fd = require("athenaeum/subprocess").start(function()
-        local Store = require("athenaeum/store")
-        local Http = require("athenaeum/http")
+    local pid, fd = require("athenaeum/support/subprocess").start(function()
+        local Store = require("athenaeum/catalog/store")
+        local Http = require("athenaeum/catalog/http")
         local result
         local ok, err = pcall(function()
             local store = Store.open(cfg.db_path, cfg.wal)
@@ -292,7 +292,7 @@ local function start(books)
     end
     local ids = {}
     for _i, b in ipairs(books) do ids[b.id] = true end
-    Covers.job = { pid = pid, fd = fd, books = books, ids = ids, started = require("athenaeum/timing").start() }
+    Covers.job = { pid = pid, fd = fd, books = books, ids = ids, started = require("athenaeum/support/timing").start() }
     local UIManager = require("ui/uimanager")
     UIManager:scheduleIn(0.5, Covers.poll)
     return true
@@ -332,7 +332,7 @@ end
 local function pollCovers()
     local job = Covers.job
     if not job then return end
-    local done, result = require("athenaeum/subprocess").collect(job, "covers result")
+    local done, result = require("athenaeum/support/subprocess").collect(job, "covers result")
     if not done then
         require("ui/uimanager"):scheduleIn(0.5, Covers.poll)
         return
@@ -341,7 +341,7 @@ local function pollCovers()
     Covers.job = nil
     result = result or { error = "the cover download stopped unexpectedly", results = {} }
     if result.error then logger.warn("Athenaeum: covers:", result.error) end
-    local Timing = require("athenaeum/timing")
+    local Timing = require("athenaeum/support/timing")
     Timing.recordAll(result.timing, "covers on demand: ")
     Timing.record("covers on demand: wait", Timing.since(job.started),
         string.format("%d covers, from asking to having them", #job.books))
@@ -397,7 +397,7 @@ local function pollCovers()
 end
 
 function Covers.poll()
-    return require("athenaeum/guard").call("jobs", pollCovers)
+    return require("athenaeum/support/guard").call("jobs", pollCovers)
 end
 
 return Covers

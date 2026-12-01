@@ -27,7 +27,7 @@ import proto_c  # noqa: E402
 
 EXTRA = """
     if kind == "athenaeum_library_state" then
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local Library = package.loaded["athenaeum/library"]
         local FileManager = require("apps/filemanager/filemanager")
         local fc = FileManager.instance and FileManager.instance.file_chooser

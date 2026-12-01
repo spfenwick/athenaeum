@@ -41,9 +41,9 @@ out, or removes it.
 local logger = require("logger")
 local lfs = require("libs/libkoreader-lfs")
 local _ = require("gettext")
-local Guard = require("athenaeum/guard")
-local Virtual = require("athenaeum/virtual")
-local ZenSource = require("athenaeum/zenos_source")
+local Guard = require("athenaeum/support/guard")
+local Virtual = require("athenaeum/zenos/virtual")
+local ZenSource = require("athenaeum/zenos/zenos_source")
 
 local History = {
     installed = false,
@@ -259,7 +259,7 @@ end
 -- the entry at path. after() runs once it's removed.
 function History.removeRows(path, after)
     return function(close)
-        local Details = require("athenaeum/details")
+        local Details = require("athenaeum/zenos/details")
         return Guard.wrapCallbacks({{{
             text = Details.label("delete", _("Remove from history")),
             align = "left",

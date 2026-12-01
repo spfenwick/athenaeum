@@ -38,10 +38,10 @@ exists, it's called when the details are shown instead.
 local logger = require("logger")
 local util = require("util")
 local _ = require("gettext")
-local Timing = require("athenaeum/timing")
-local Guard = require("athenaeum/guard")
-local Names = require("athenaeum/names")
-local ZenSource = require("athenaeum/zenos_source")
+local Timing = require("athenaeum/support/timing")
+local Guard = require("athenaeum/support/guard")
+local Names = require("athenaeum/folder/names")
+local ZenSource = require("athenaeum/zenos/zenos_source")
 
 local Virtual = {
     folder = nil, -- library folder, no trailing slash
@@ -130,7 +130,7 @@ function Virtual.setCatalog(folder, books)
         end
     end
     Names.assign(listed, {}, {}, {
-        base = function(book) return require("athenaeum/downloads").baseStem(book) end,
+        base = function(book) return require("athenaeum/folder/downloads").baseStem(book) end,
         suffix = function() return "epub" end,
     })
     for _i, book in ipairs(listed) do
@@ -415,7 +415,7 @@ function Virtual.showDetails(path, opts)
     if type(opts) == "table" and type(opts.extra_rows) == "function" then
         for _i, row in ipairs(opts.extra_rows(close) or {}) do table.insert(buttons, row) end
     end
-    dialog = require("athenaeum/details").show{
+    dialog = require("athenaeum/zenos/details").show{
         path = path,
         cover_file = Virtual.coverPath(book),
         title = full.title or book.title or book.id,

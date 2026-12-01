@@ -237,7 +237,7 @@ function Guard.check()
             installMetadataIntegration = true, booksWithoutFile = true,
             isLibraryBook = true,
         })
-        -- Cover badges are ZenOS's to paint (athenaeum/badge.lua).
+        -- Cover badges are ZenOS's to paint (athenaeum/zenos/badge.lua).
         requires("badge", "common/book_sources", { badge = true })
         -- ZenOS's search puts the cloud books into its results (library sources).
         requires("search", "common/book_sources", { searchResults = 4 })

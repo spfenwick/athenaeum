@@ -1,4 +1,4 @@
--- Tests the plugin's updater (athenaeum.koplugin/athenaeum/updatecore.lua):
+-- Tests the plugin's updater (athenaeum.koplugin/athenaeum/support/updatecore.lua):
 -- versions, zip paths, release information, and the check flow with the network faked. KOReader's modules are stubbed.
 
 local failures, count = 0, 0
@@ -57,7 +57,7 @@ G_reader_settings = {
     saveSetting = function(_, k, v) store[k] = v end,
 }
 
-local UpdateCore = dofile("athenaeum.koplugin/athenaeum/updatecore.lua")
+local UpdateCore = dofile("athenaeum.koplugin/athenaeum/support/updatecore.lua")
 
 -- Versions, paths, release information ------------------------------------------
 

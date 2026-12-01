@@ -71,7 +71,7 @@ EXTRA = r"""
     if kind == "srch_results" then
         local fs = require("apps/filemanager/filemanager").instance.filesearcher
         local menu = fs.booklist_menu
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local out = {}
         if menu then
             for _i, item in ipairs(menu.item_table or {}) do
@@ -79,13 +79,13 @@ EXTRA = r"""
                     title = item.doc_props and item.doc_props.display_title or false }
             end
         end
-        local Guard = package.loaded["athenaeum/guard"]
+        local Guard = package.loaded["athenaeum/support/guard"]
         return { ok = true, open = menu ~= nil, items = out, search_ok = Guard.ok("search"),
             status = Guard.statusText() }
     end
     if kind == "srch_count" then
         local fc = require("apps/filemanager/filemanager").instance.file_chooser
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local r = table.pack and table.pack(fc:getList(params.path)) or { fc:getList(params.path) }
         local files = r[2] or {}
         local all_true = true
@@ -117,7 +117,7 @@ EXTRA = r"""
             end
         end
         fc:changeToPath(params.path)
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local cloud = {}
         for _i, item in ipairs(fc.item_table or {}) do
             if item.is_file and Virtual.isVirtual(item.path) then cloud[#cloud + 1] = item.path end
@@ -130,7 +130,7 @@ EXTRA = r"""
     if kind == "select" then
         local fm = require("apps/filemanager/filemanager").instance
         local fc = fm.file_chooser
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local BookSources = package.loaded["common/book_sources"]
         fc:changeToPath(params.path)
         if fm.selected_files then fm:onToggleSelectMode() end

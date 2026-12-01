@@ -1,4 +1,4 @@
--- Tests athenaeum.koplugin/athenaeum/settings.lua: the plugin's settings in
+-- Tests athenaeum.koplugin/athenaeum/support/settings.lua: the plugin's settings in
 -- two files, settings.lua (this device's) and shared.lua (can be synced),
 -- and moving shared keys out of settings.lua. KOReader's modules are
 -- stubbed; files are real, in a temporary folder. Needs LuaFileSystem.
@@ -67,7 +67,7 @@ package.loaded["util"] = { makePath = function(p) lfs.mkdir(p) end }
 G_reader_settings = LuaSettings:open(root .. "/settings.reader.lua")
 
 package.path = "athenaeum.koplugin/?.lua;" .. package.path
-local Settings = require("athenaeum/settings")
+local Settings = require("athenaeum/support/settings")
 
 local function file(path)
     local ok, data = pcall(dofile, path)
