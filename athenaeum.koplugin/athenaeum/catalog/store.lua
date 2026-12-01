@@ -93,47 +93,8 @@ function Store.open(path, wal)
     conn:set_busy_timeout(5000)
     conn:exec(wal and "PRAGMA journal_mode=WAL;" or "PRAGMA journal_mode=TRUNCATE;")
     local version = tonumber(conn:rowexec("PRAGMA user_version;")) or 0
-    if version == 1 then
-        -- 1 -> 2: covers.
-        conn:exec([[ALTER TABLE books ADD COLUMN cover_file TEXT;
-            ALTER TABLE books ADD COLUMN cover_w INTEGER;
-            ALTER TABLE books ADD COLUMN cover_h INTEGER;
-            ALTER TABLE books ADD COLUMN cover_failed INTEGER;]])
-    end
-    if version == 1 or version == 2 then
-        -- 2 -> 3: version 2 also marked covers as failed when the network
-        -- was lost; forget those marks.
-        conn:exec("UPDATE books SET cover_failed = NULL;")
-    end
-    if version >= 1 and version <= 3 then
-        -- 3 -> 4: the matcher missed UUIDs written "uuid:..." (newer
-        -- Calibre); read every file again.
-        conn:exec("DELETE FROM local_files;")
-    end
-    if version >= 1 and version < SCHEMA_VERSION then
-        -- 4 -> 5: normalised title and author (filled by fillMatchKeys()).
-        -- 5 -> 6: cover_stale (a cover to download again, see upsertBooks).
-        -- 6 -> 7: the cover's ETag and Last-Modified (stale covers are asked
-        -- for conditionally), and when it was last checked against the server.
-        -- 7 -> 8: local files' partial MD5 (for Concordance; files without
-        -- one are read again by the next scan).
-        -- 8 -> 9: each book's file name (given by the next load).
-        local have = {}
-        local stmt = conn:prepare("PRAGMA table_info(books);")
-        for row in stmt:rows() do have[row[2]] = true end
-        stmt:close()
-        for _i, col in ipairs({ { "match_title", "TEXT" }, { "match_author", "TEXT" }, { "cover_stale", "INTEGER" },
-                { "cover_etag", "TEXT" }, { "cover_modified", "TEXT" }, { "cover_checked", "INTEGER" },
-                { "file_stem", "TEXT" }, { "file_ext", "TEXT" } }) do
-            if not have[col[1]] then conn:exec("ALTER TABLE books ADD COLUMN " .. col[1] .. " " .. col[2] .. ";") end
-        end
-        have = {}
-        stmt = conn:prepare("PRAGMA table_info(local_files);")
-        for row in stmt:rows() do have[row[2]] = true end
-        stmt:close()
-        if not have.md5 then conn:exec("ALTER TABLE local_files ADD COLUMN md5 TEXT;") end
-    elseif version ~= 0 and version ~= SCHEMA_VERSION then
-        -- A cache: start again rather than migrate.
+    if version ~= 0 and version ~= SCHEMA_VERSION then
+        -- A cache: start again rather than migrate (a full sync refills it).
         logger.info("Athenaeum: catalog schema", version, "-> rebuilding")
         conn:exec("DROP TABLE IF EXISTS books; DROP TABLE IF EXISTS meta; DROP TABLE IF EXISTS local_files;")
     end
@@ -304,28 +265,6 @@ function Store:listing()
     return out, { with_cover = with_cover, downloaded = downloaded, failed = failed }
 end
 
---- Fills match_title and match_author where missing (rows from before
--- schema 5). Returns how many were filled.
-function Store:fillMatchKeys()
-    local normalize = require("athenaeum/folder/matcher").normalize
-    local rows = {}
-    local stmt = self.conn:prepare("SELECT uuid, title, authors FROM books WHERE match_title IS NULL;")
-    for row in stmt:rows() do
-        table.insert(rows, { row[1], normalize(row[2]), normalize(split(row[3])[1]) })
-    end
-    stmt:close()
-    if #rows == 0 then return 0 end
-    local upd = self.conn:prepare("UPDATE books SET match_title = ?, match_author = ? WHERE uuid = ?;")
-    self:begin()
-    for _i, r in ipairs(rows) do
-        upd:reset():bind(r[2], r[3], r[1]):step()
-        upd:clearbind()
-    end
-    self:commit()
-    upd:close()
-    return #rows
-end
-
 local function parseFormats(text)
     local out = {}
     for _i, line in ipairs(split(text)) do
@@ -396,11 +335,6 @@ end
 function Store:setCoverUnchanged(uuid, when)
     self:run("UPDATE books SET cover_stale = NULL, cover_failed = NULL, cover_checked = ? WHERE uuid = ?;",
         when, uuid)
-end
-
---- Renames a cover file (moved to another place in the covers folder).
-function Store:moveCoverFile(old, new)
-    self:run("UPDATE books SET cover_file = ? WHERE cover_file = ?;", new, old)
 end
 
 function Store:setCoverFailed(uuid, when)
