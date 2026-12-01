@@ -36,34 +36,22 @@ local FULL_SYNC_RETRY = 30          -- s to wait when another job is still runni
 
 -- Syncing ----------------------------------------------------------------------
 
--- Automatic sync turned off with the old switch: both schedules "never".
-local function autoSyncOff(s)
-    return s.auto_sync == false
-end
-
 --- Whether quick syncs run automatically (when the file browser opens, on
--- wake-up and when Wi-Fi connects). Off is saved as "never", which older
--- versions read as off too; they read on (no setting) as hourly.
+-- wake-up and when Wi-Fi connects): on unless set to "never".
 function Library.quickSyncOn()
     local s = Library.settings()
-    if s.quick_sync == nil then return not autoSyncOff(s) end
     return s.quick_sync ~= "never" and s.quick_sync ~= false
 end
 
 function Library.setQuickSync(on)
     Library.save("quick_sync", (not on) and "never" or nil)
-    -- The old switch would otherwise turn it off again; full syncs stay as they were.
-    if on and autoSyncOff(Library.settings()) then
-        if Library.settings().full_sync == nil then Library.save("full_sync", Library.fullSyncMode()) end
-        Library.save("auto_sync", nil)
-    end
 end
 
---- "daily", "weekly" or "never".
+--- "daily", "weekly" (the default) or "never".
 function Library.fullSyncMode()
-    local s = Library.settings()
-    if FULL_INTERVALS[s.full_sync] or s.full_sync == "never" then return s.full_sync end
-    return autoSyncOff(s) and "never" or "weekly"
+    local mode = Library.settings().full_sync
+    if FULL_INTERVALS[mode] or mode == "never" then return mode end
+    return "weekly"
 end
 
 -- What a job is called in messages ("Quick sync", "Full sync"...).
@@ -80,7 +68,6 @@ local function runJob(server, folder, mode, db_path, wal, covers_dir, opts)
     local result = { mode = mode }
     local store = Store.open(db_path, wal)
     local ok, err = pcall(function()
-        store:fillMatchKeys() -- once, after the upgrade to schema 5
         if mode == "covers" or mode == "prefetch" then
             util.makePath(covers_dir)
             -- In batches: if a job dies, only its batch is cut short.

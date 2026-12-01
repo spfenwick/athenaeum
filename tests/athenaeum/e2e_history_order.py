@@ -112,8 +112,7 @@ def main() -> int:
     (settings / "athenaeum" / "settings.lua").write_text(
         "return " + proto_b.lua({"folder": lib}) + "\n")
     (settings / "athenaeum" / "shared.lua").write_text("return " + proto_b.lua({
-        "server": {"url": url, "username": "test"}, "quick_sync": "never", "full_sync": "never",
-        "auto_sync": False}) + "\n")
+        "server": {"url": url, "username": "test"}, "quick_sync": "never", "full_sync": "never"}) + "\n")
     (settings / "opds.lua").write_text("return " + proto_b.lua(
         {"servers": [{"title": "Test", "url": url, "username": "test", "password": "test"}]}) + "\n")
     (settings / "ZenOS").mkdir()

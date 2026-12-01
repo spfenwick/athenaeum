@@ -210,14 +210,13 @@ function Covers.prefetch(fetch, root, store, dir, opts)
     return result
 end
 
---- Removes cover files no book uses (books gone from the catalog), and moves
--- covers saved before subfolders were used into their subfolder. Returns the
--- number of files removed and the number moved.
+--- Removes cover files no book uses (books gone from the catalog). Returns
+-- how many were removed.
 function Covers.cleanup(store, dir)
     local used = store:coverFiles()
-    local removed, moved = 0, 0
+    local removed = 0
     local ok, iter, d = pcall(lfs.dir, dir)
-    if not ok then return 0, 0 end
+    if not ok then return 0 end
     local names = {}
     for name in iter, d do
         if name ~= "." and name ~= ".." then table.insert(names, name) end
@@ -231,23 +230,12 @@ function Covers.cleanup(store, dir)
                     removed = removed + 1
                 end
             end
-        elseif used[name] then
-            local id, ext = name:match("^(.+)%.(%w+)$")
-            local file = id and Covers.fileFor(id, ext)
-            if file then
-                lfs.mkdir(dir .. "/" .. file:match("^[^/]+"))
-                if os.rename(path, dir .. "/" .. file) then
-                    store:moveCoverFile(name, file)
-                    used[file] = true -- its subfolder may not be cleaned yet
-                    moved = moved + 1
-                end
-            end
-        else
+        elseif not used[name] then
             os.remove(path)
             removed = removed + 1
         end
     end
-    return removed, moved
+    return removed
 end
 
 -- In the UI process -----------------------------------------------------------------

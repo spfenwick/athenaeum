@@ -118,46 +118,6 @@ Settings.reset()
 eq(Settings.all().quick_sync, "never", "shared key read back")
 eq(Settings.all().folder, "/mnt/onboard/Books", "device key read back")
 
--- Moving from 0.8.1 (everything in settings.lua) ------------------------------------
-
-clean()
-do
-    local old = LuaSettings:open(Settings.path())
-    old.data = { folder = "/sdcard/Books", badge_local = true, badge_cloud = false, badge_noncloud = true,
-        server = { url = "https://books.example" }, updates = { last_check = 9 } }
-    old:flush()
-end
-all = Settings.all()
-eq(all.badge_local, true, "0.8.1: badge kept")
-eq(all.badge_cloud, false, "0.8.1: false value kept")
-eq(all.folder, "/sdcard/Books", "0.8.1: folder kept")
-device, shared = file(Settings.path()), file(Settings.sharedPath())
-eq(device.badge_local, nil, "0.8.1: badge removed from this device's file")
-eq(device.badge_cloud, nil, "0.8.1: false value removed from this device's file")
-eq(device.server, nil, "0.8.1: catalog removed from this device's file")
-eq(device.folder, "/sdcard/Books", "0.8.1: folder stays in this device's file")
-eq(device.updates.last_check, 9, "0.8.1: updater state stays")
-eq(shared.badge_local, true, "0.8.1: badge in the shared file")
-eq(shared.badge_cloud, false, "0.8.1: false value in the shared file")
-eq(shared.badge_noncloud, true, "0.8.1: another badge in the shared file")
-eq(shared.server.url, "https://books.example", "0.8.1: catalog in the shared file")
-
--- A shared file pulled from another device wins over this device's old keys.
-clean()
-do
-    local old = LuaSettings:open(Settings.path())
-    old.data = { folder = "/sdcard/Books", badge_noncloud = false, badge_cloud = false }
-    old:flush()
-    local pulled = LuaSettings:open(Settings.sharedPath())
-    pulled.data = { badge_noncloud = true }
-    pulled:flush()
-end
-all = Settings.all()
-eq(all.badge_noncloud, true, "pulled shared value wins")
-eq(all.badge_cloud, false, "key the shared file lacks is moved")
-eq(file(Settings.path()).badge_noncloud, nil, "old copy removed from this device's file")
-eq(file(Settings.sharedPath()).badge_cloud, false, "moved key written to the shared file")
-
 -- A device key in the shared file (written by hand) is ignored.
 clean()
 do

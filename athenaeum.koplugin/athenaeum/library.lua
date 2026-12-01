@@ -22,7 +22,6 @@ the rest; see support/settings.lua):
              it off; anything else (older versions' "1h"... too) is on
   full_sync  scheduled full sync: "daily", "weekly" (default) or "never"; a
              quick sync that finds the book count changed runs one anyway
-  auto_sync  old on/off switch: false (and no quick_sync/full_sync) = never
   badge_cloud  cloud badge on cloud-only books (default true)
   badge_local  on-device badge on local catalog books (default false)
   badge_noncloud  badge on books in the folder not in the catalog (default false)
