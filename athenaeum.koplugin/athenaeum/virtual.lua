@@ -86,10 +86,6 @@ function Virtual.isVirtual(path)
     return type(path) == "string" and Virtual.by_path[path] ~= nil
 end
 
-function Virtual.getBook(path)
-    return Virtual.by_path[path]
-end
-
 local function signature(folder, books)
     local parts = { folder or "" }
     for i, b in ipairs(books) do
@@ -491,13 +487,20 @@ end
 -- even with the hook off (fail-closed): extracting a book with no file
 -- saves a CoverBrowser row calling it unreadable, with its cover fetched,
 -- which the real book would inherit once downloaded.
-local function withoutCloudBooks(orig, self, files, ...)
-    if type(files) ~= "table" then return orig(self, files, ...) end
-    local real = {}
+-- CoverBrowser's files to extract ({ filepath } tables or paths): the real
+-- ones, and the cloud books' paths.
+local function partition(files)
+    local real, cloud = {}, {}
     for _i, file in ipairs(files) do
         local path = type(file) == "table" and file.filepath or file
-        if not Virtual.by_path[path] then real[#real + 1] = file end
+        if Virtual.by_path[path] then cloud[#cloud + 1] = path else real[#real + 1] = file end
     end
+    return real, cloud
+end
+
+local function withoutCloudBooks(orig, self, files, ...)
+    if type(files) ~= "table" then return orig(self, files, ...) end
+    local real = partition(files)
     if #real == 0 then return true end
     return orig(self, real, ...)
 end
@@ -512,11 +515,7 @@ local function installBookInfo()
     end
     Guard.hook("covers", BookInfoManager, "extractInBackground", function(orig, self, files, ...)
         if type(files) ~= "table" then return orig(self, files, ...) end
-        local real, wanted = {}, {}
-        for _i, file in ipairs(files) do
-            local path = type(file) == "table" and file.filepath or file
-            if Virtual.by_path[path] then wanted[#wanted + 1] = path else real[#real + 1] = file end
-        end
+        local real, wanted = partition(files)
         if #wanted == 0 then return orig(self, files, ...) end
         Virtual.fetchCovers(wanted)
         if #real > 0 then return orig(self, real, ...) end
@@ -534,21 +533,16 @@ Virtual._installBookInfo = installBookInfo -- for tests
 
 local function installOpen()
     local ReaderUI = require("apps/reader/readerui")
-    Guard.hook("open", ReaderUI, "showReader", function(orig, self, file, ...)
+    local function detailsInstead(orig, self, file, ...)
         if Virtual.by_path[file] then
             Virtual.showDetails(file)
             return
         end
         return orig(self, file, ...)
-    end, "ReaderUI:showReader")
+    end
+    Guard.hook("open", ReaderUI, "showReader", detailsInstead, "ReaderUI:showReader")
     if type(ReaderUI.switchDocument) == "function" then
-        Guard.hook("open", ReaderUI, "switchDocument", function(orig, self, file, ...)
-            if Virtual.by_path[file] then
-                Virtual.showDetails(file)
-                return
-            end
-            return orig(self, file, ...)
-        end, "ReaderUI:switchDocument")
+        Guard.hook("open", ReaderUI, "switchDocument", detailsInstead, "ReaderUI:switchDocument")
     end
 end
 

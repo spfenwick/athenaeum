@@ -229,46 +229,39 @@ end
 
 --- This device's reading history changed (an entry was removed): ZenOS's
 -- Home reads it again and forgets what it cached for these paths.
-function ZenSource.historyChanged(paths)
+-- Calls BookSources[name](...) if ZenOS has it; an error is only logged.
+local function notifyZen(name, ...)
     local BookSources = bookSources()
-    if not (BookSources and type(BookSources.historyChanged) == "function") then return end
-    local ok, err = pcall(BookSources.historyChanged, paths)
-    if not ok then logger.warn("Athenaeum: ZenOS book sources historyChanged():", err) end
+    if not (BookSources and type(BookSources[name]) == "function") then return end
+    local ok, err = pcall(BookSources[name], ...)
+    if not ok then logger.warn("Athenaeum: ZenOS book sources " .. name .. "():", err) end
+end
+
+function ZenSource.historyChanged(paths)
+    notifyZen("historyChanged", paths)
 end
 
 --- Cloud books' states (from Concordance) may have changed: ZenOS reads
 -- their statuses again (keeping its groupings) and refreshes its open
 -- views (the file browser when it lists cloud books).
 function ZenSource.statesChanged()
-    if not ZenSource.registered then return end
-    local BookSources = bookSources()
-    if not (BookSources and type(BookSources.statusChanged) == "function") then return end
-    local ok, err = pcall(BookSources.statusChanged)
-    if not ok then logger.warn("Athenaeum: ZenOS book sources statusChanged():", err) end
+    if ZenSource.registered then notifyZen("statusChanged") end
 end
 
 --- Which books get a badge, or which badge, changed (a badge setting):
 -- ZenOS repaints its covers (and redraws the file browser when it lists
--- cloud books).
+-- cloud books). ZenOS reads badges with the statuses.
 function ZenSource.badgesChanged()
-    if not ZenSource.registered then return end
-    local BookSources = bookSources()
-    if not (BookSources and type(BookSources.statusChanged) == "function") then return end
-    local ok, err = pcall(BookSources.statusChanged)
-    if not ok then logger.warn("Athenaeum: ZenOS book sources statusChanged():", err) end
+    if ZenSource.registered then notifyZen("statusChanged") end
 end
 
 --- Tells ZenOS the cloud books changed; with paths, also that their covers,
 -- metadata or files did (ZenOS drops its cached covers and Home's details
--- for them). ZenOS's open views are refreshed.
+-- for them). ZenOS's open views are refreshed. Never throws.
 function ZenSource.changed(paths)
     if not ZenSource.registered then return end
     books_cache = nil
-    local BookSources = bookSources()
-    if BookSources and type(BookSources.changed) == "function" then
-        local ok, err = pcall(BookSources.changed, paths)
-        if not ok then logger.warn("Athenaeum: ZenOS book sources changed():", err) end
-    end
+    notifyZen("changed", paths)
 end
 
 return ZenSource
