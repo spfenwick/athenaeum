@@ -1,4 +1,4 @@
-"""One path per book (STABLE_PATHS_PLAN.md), end to end under ZenOS.
+"""One path per book (docs/STABLE_PATHS_PLAN.md), end to end under ZenOS.
 
 1. A catalog database is seeded (first launch), then KOReader starts again
    with history entries at the books' paths ("Author - Title.epub"): a
@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import proto_b  # noqa: E402
+import harness  # noqa: E402
 
 A = "5ab1e000-0000-4000-8000-00000000000a"  # cloud, in the history; downloaded, then deleted
 B = "5ab1e000-0000-4000-8000-00000000000b"  # cloud, in the history
@@ -208,7 +208,7 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(args.zenos / "spec/python"))
     import zen_driver as zd  # noqa: E402
-    proto_b.DRIVER_EXTENSION += EXTRA
+    harness.DRIVER_EXTENSION += EXTRA
 
     Handler.files = {f"/dl/{b['uuid']}.epub": epub_bytes(b["uuid"], b["title"], b["authors"][0])
                      for b in BOOKS}
@@ -224,10 +224,10 @@ def main() -> int:
     settings = ko_home / "settings"
     (settings / "athenaeum").mkdir(parents=True)
     (settings / "athenaeum" / "settings.lua").write_text(
-        "return " + proto_b.lua({"folder": str(library)}) + "\n")
-    (settings / "athenaeum" / "shared.lua").write_text("return " + proto_b.lua({
+        "return " + harness.lua({"folder": str(library)}) + "\n")
+    (settings / "athenaeum" / "shared.lua").write_text("return " + harness.lua({
         "server": {"url": url, "username": "test"}, "quick_sync": "never", "full_sync": "never"}) + "\n")
-    (settings / "opds.lua").write_text("return " + proto_b.lua(
+    (settings / "opds.lua").write_text("return " + harness.lua(
         {"servers": [{"title": "Test", "url": url, "username": "test", "password": "test"}]}) + "\n")
     (settings / "ZenOS").mkdir()
     (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
@@ -248,7 +248,7 @@ def main() -> int:
         state["n"] += 1
         root = tmp / f"rt{state['n']}"
         root.mkdir()
-        runtime = proto_b.stage_runtime(args.koreader, args.zenos,
+        runtime = harness.stage_runtime(args.koreader, args.zenos,
                                         args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
         state["socket"] = tmp / f"driver{state['n']}.sock"
         state["process"] = zd.launch(runtime, ko_home, state["socket"], library_dir=library,
@@ -283,16 +283,16 @@ def main() -> int:
     try:
         # 1. Seed the catalog, then start again with a history.
         launch()
-        proto_b.wait_for(lambda: st().get("loaded") or None, 60, "first load")
+        harness.wait_for(lambda: st().get("loaded") or None, 60, "first load")
         cmd("sp_seed", books=BOOKS)
         quit_()
-        (ko_home / "history.lua").write_text("return " + proto_b.lua([
+        (ko_home / "history.lua").write_text("return " + harness.lua([
             {"time": 1_700_000_900, "file": path_a},
             {"time": 1_700_000_800, "file": f"{lib}/Bo Writer - Second Tale.epub"},
             {"time": 1_700_000_700, "file": f"{lib}/Local Reader - Kept.epub"},
         ]) + "\n")
         launch()
-        s = proto_b.wait_for(lambda: (lambda r: r if r.get("loaded") and r["cloud"] else None)(st()),
+        s = harness.wait_for(lambda: (lambda r: r if r.get("loaded") and r["cloud"] else None)(st()),
                              60, "load")
         report["after_load"] = s
         cloud = {c["id"]: c["path"] for c in s["cloud"]}
@@ -314,7 +314,7 @@ def main() -> int:
         time.sleep(2)
         items = cmd("file_chooser_items").get("file_chooser", {}).get("items", [])
         report["basic_list_items"] = [{k: i.get(k) for k in ("text", "path")} for i in items]
-        report["basic_list_texts"] = proto_b.texts(cmd("visible_ui").get("ui"), [])
+        report["basic_list_texts"] = harness.texts(cmd("visible_ui").get("ui"), [])
         report["basic_list_screenshot"] = shot("1-basic-list")
         checks["basic_list_shows_names"] = (
             any(i.get("text") == "Ann Author - Cloud Story.epub" for i in items)
@@ -325,7 +325,7 @@ def main() -> int:
 
         # 3. Download A: to its cloud entry's path.
         cmd("sp_download", id=A)
-        s = proto_b.wait_for(lambda: (lambda r: r if r["matched"].get(A) and not r["downloading"] else None)(st()),
+        s = harness.wait_for(lambda: (lambda r: r if r["matched"].get(A) and not r["downloading"] else None)(st()),
                              60, "download")
         report["after_download"] = {"matched": s["matched"].get(A), "entry": entry(s, path_a),
                                     "cloud_a": any(c["id"] == A for c in s["cloud"])}

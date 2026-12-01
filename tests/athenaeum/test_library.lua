@@ -1,0 +1,754 @@
+--[[
+Tests for athenaeum/library.lua and library/: deletes, moves, one path per book, Concordance.
+Run by test_athenaeum.lua, which passes its shared helpers (T).
+]]
+
+local T = ...
+local TMP, ZenOS, lfs, Store, Virtual = T.TMP, T.ZenOS, T.lfs, T.Store, T.Virtual
+local check, eq, rmrf, mkdir = T.check, T.eq, T.rmrf, T.mkdir
+
+-- Deleting a downloaded book makes it a cloud book again -------------------------------
+
+do
+    local Library = require("athenaeum/library")
+    local UIManager = require("ui/uimanager")
+    local FileManager = require("apps/filemanager/filemanager")
+    local folder = TMP .. "/deleted"
+    lfs.mkdir(folder)
+    local server = { url = "http://test.invalid/opds", username = "u" }
+    local real_server, real_tick = Library.server, UIManager.nextTick
+    Library.server = function() return server end
+    UIManager.nextTick = function(_self, fn) fn() end
+    Library.save("folder", folder)
+    eq(Library.quickSyncOn(), true, "quick syncs on by default")
+    eq(Library.fullSyncMode(), "weekly", "full syncs weekly by default")
+    Library.setQuickSync(false)
+    Library.setQuickSync(true)
+    eq(Library.quickSyncOn(), true, "quick syncs turned on again")
+    eq(Library.settings().quick_sync, nil, "on: nothing saved")
+    Library.save("quick_sync", "3h")
+    eq(Library.quickSyncOn(), true, "an older version's interval: on")
+    Library.save("full_sync", "bogus")
+    eq(Library.fullSyncMode(), "weekly", "unknown full sync schedule ignored: the default")
+    Library.setQuickSync(false)
+    eq(Library.settings().quick_sync, "never", "off saved as never (older versions: off too)")
+    eq(Library.quickSyncOn(), false, "quick syncs off")
+
+    -- The automatic sync: a quick sync each time while on and online, a
+    -- full sync only when due with quick syncs off.
+    do
+        local NetworkMgr = require("ui/network/manager")
+        local UIManager = require("ui/uimanager")
+        local real_sync, real_connected = Library.sync, NetworkMgr.isConnected
+        local real_schedule, real_unschedule = UIManager.scheduleIn, UIManager.unschedule
+        local started, scheduled
+        Library.sync = function(mode, quiet, opts) started = { mode, quiet, opts } return true end
+        UIManager.scheduleIn = function(_self, s, fn) scheduled = { s, fn } end
+        UIManager.unschedule = function() scheduled = nil end
+        local online = true
+        NetworkMgr.isConnected = function() return online end
+        local function run() started = nil Library.syncIfDue() return started and started[1] end
+        Library.setQuickSync(true)
+        eq(run(), "quick", "quick sync on wake-up/Wi-Fi/file browser")
+        eq(started[2], true, "automatic: quiet")
+        check(started[3] and started[3].defer_full == true, "automatic: a full sync due by time waits")
+        eq(run(), "quick", "and again straight after: no interval")
+        online = false
+        eq(run(), nil, "offline: nothing")
+        online = true
+        Library.setQuickSync(false)
+        Library.save("full_sync", "daily")
+        local st = Store.open(Library.dbPath(server), false)
+        st:setMeta("last_full_sync", os.time())
+        st:close()
+        eq(run(), nil, "quick syncs off, full sync not due: nothing")
+        st = Store.open(Library.dbPath(server), false)
+        st:setMeta("last_full_sync", os.time() - 2 * 24 * 3600)
+        st:close()
+        scheduled = nil
+        eq(run(), nil, "quick syncs off, full sync due: not at once")
+        check(scheduled and scheduled[1] == 120, "but in two minutes")
+        Library._deferredFullSync()
+        eq(started and started[1], "full", "then a full sync")
+        Library.job = { mode = "prefetch" }
+        started, scheduled = nil, nil
+        Library._deferredFullSync()
+        check(not started and scheduled and scheduled[1] == 30, "another job running: tried again soon")
+        Library.job = nil
+        online = false
+        started, scheduled = nil, nil
+        Library._deferredFullSync()
+        check(not started and not scheduled, "offline by then: left for the next automatic sync")
+        online = true
+        Library.save("full_sync", "never")
+        scheduled = nil
+        eq(run(), nil, "both off: nothing")
+        check(not scheduled, "both off: nothing later either")
+        Library.sync, NetworkMgr.isConnected = real_sync, real_connected
+        UIManager.scheduleIn, UIManager.unschedule = real_schedule, real_unschedule
+    end
+
+    -- An automatic sync that couldn't reach the server says nothing; one
+    -- asked for still reports it.
+    do
+        local ffiutil = require("ffi/util")
+        local NetworkMgr = require("ui/network/manager")
+        local UIManager = require("ui/uimanager")
+        local real = { ffiutil.isSubProcessDone, ffiutil.readAllFromFD, Library.syncIfDue,
+            package.loaded["ui/widget/notification"], UIManager.scheduleIn, NetworkMgr.isConnected,
+            Library.last_result }
+        local notified = {}
+        package.loaded["ui/widget/notification"] = {
+            SOURCE_ALWAYS_SHOW = 1, notify = function(_self, text) notified[#notified + 1] = text end,
+        }
+        ffiutil.isSubProcessDone = function() return true end
+        UIManager.scheduleIn = function() end
+        NetworkMgr.isConnected = function() return false end
+        local function finish(job, err)
+            ffiutil.readAllFromFD = function() return require("dump")({ mode = job.mode, error = err }) end
+            Library.job = job
+            Library.poll()
+        end
+        finish({ mode = "quick", quiet = true, opts = {}, t0 = 0 }, "Network error: timeout")
+        eq(#notified, 0, "automatic, network error: no notification")
+        finish({ mode = "quick", quiet = true, opts = {}, t0 = 0 }, "The server refused the user name or password (401).")
+        eq(#notified, 1, "automatic, another error: still reported")
+        finish({ mode = "quick", quiet = false, opts = {}, t0 = 0 }, "Network error: timeout")
+        eq(#notified, 2, "asked for: a network error reported")
+        ffiutil.isSubProcessDone, ffiutil.readAllFromFD, Library.syncIfDue = real[1], real[2], real[3]
+        package.loaded["ui/widget/notification"], UIManager.scheduleIn, NetworkMgr.isConnected = real[4], real[5], real[6]
+        Library.job, Library.last_result = nil, real[7]
+    end
+
+    -- A quick sync that found nothing doesn't reload the listing or fetch covers.
+    do
+        local changed, wanted = Library._listingMayHaveChanged, Library._coversWanted
+        local function quick(sync, scanned) return { mode = "quick", sync = sync, scanned = scanned } end
+        eq(changed("quick", quick({ added = 0 }, 0)), false, "nothing new: no reload")
+        eq(changed("quick", quick({ added = 2 }, 0)), true, "new books: reload")
+        eq(changed("quick", quick({ added = 0 }, 1)), true, "changed files: reload")
+        eq(changed("quick", quick({ added = 0, escalated = true, deleted = 0 }, 0)), true, "became a full sync: reload")
+        eq(changed("quick", { mode = "quick", error = "x" }), true, "failed: reload")
+        eq(changed("full", { mode = "full", sync = { added = 0, deleted = 0 } }), true, "full sync: reload")
+        local real_stats = Library.stats
+        Library.stats = { covers = 5, covers_available = 5 }
+        eq(wanted(quick({ added = 0 }, 0)), false, "every cover there, nothing new: no cover download")
+        eq(wanted(quick({ added = 1 }, 0)), true, "a new book: cover download")
+        Library.stats = { covers = 4, covers_available = 5 }
+        eq(wanted(quick({ added = 0 }, 0)), true, "a cover missing: cover download")
+        Library.stats = real_stats
+    end
+
+    Library.save("quick_sync", "never")
+    Library.save("full_sync", "never")
+    local store = Store.open(Library.dbPath(server), false)
+    store:upsertBooks({
+        { uuid = "del-1", title = "Kept Book", authors = { "Ann Author" } },
+        { uuid = "del-2", title = "Other Book", authors = { "Bo Writer" } },
+    }, 1)
+    store:close()
+    local path = folder .. "/Ann Author - Kept Book.epub"
+    local f = io.open(path, "w"); f:write("x"); f:close()
+    -- A cloud entry is where its book's file is or would be.
+    local cloud_path = path
+
+    Library.installDeleteHooks()
+    Library.load()
+    check(not Virtual.isVirtual(cloud_path), "downloaded book isn't a cloud book")
+    eq(#Virtual.books, 1, "one cloud book before deleting")
+    do
+        local st = Store.open(Library.dbPath(server), false)
+        local names = {}
+        for _i, b in ipairs(st:listing()) do names[b.id] = b.file_stem .. "." .. b.file_ext end
+        st:close()
+        eq(names["del-1"], "Ann Author - Kept Book.epub", "load: downloaded book named after its file")
+        eq(names["del-2"], "Bo Writer - Other Book.epub", "load: cloud book named like a download")
+    end
+
+    -- Status: headed sections, as Concordance's.
+    do
+        local text = Library.statusText()
+        check(text:find("^Overview\n   Quick sync: last never %(automatic off%)\n   Full sync: last [^\n]* %(never%)\n"
+            .. "   Last error: none\n   Problems since KOReader started: none\n"), "status overview: " .. text)
+        check(text:find("\n\nCatalog\n   Catalog: http://test.invalid/opds\n   Folder: " .. folder, 1, true),
+            "status catalog section: " .. text)
+        check(text:find("\n\nBooks\n   In the catalog: 2\n   On this device: 1\n   Shown as cloud books: 1\n", 1, true),
+            "status book counts: " .. text)
+        check(text:find("\n\nCovers\n   Downloaded: ", 1, true), "status covers: " .. text)
+        local real_server = Library.server
+        Library.server = function() return nil end
+        check(Library.statusText():find("^Overview\n   No catalog chosen%."), "status without a catalog")
+        Library.server = real_server
+    end
+
+    check(FileManager.deleteFile(FileManager, path, true), "file deleted")
+    check(Virtual.isVirtual(cloud_path), "deleted book is a cloud book again")
+    eq(#Virtual.books, 2, "two cloud books after deleting")
+
+    -- The cloud entry is back as soon as the delete returns (the caller
+    -- redraws then), before the reload; the reload then changes nothing.
+    f = io.open(path, "w"); f:write("x"); f:close()
+    Library.load()
+    check(not Virtual.isVirtual(cloud_path), "downloaded again")
+    local ticks = {}
+    UIManager.nextTick = function(_self, fn) table.insert(ticks, fn) end
+    check(FileManager.deleteFile(FileManager, path, true), "deleted again")
+    check(Virtual.isVirtual(cloud_path), "cloud entry back before the reload")
+    eq(#ticks, 1, "reload still scheduled")
+    local sig = Virtual.catalog_sig
+    local ZenSourceDel = require("athenaeum/zenos/zenos_source")
+    local was_registered_del = ZenSourceDel.registered
+    ZenSourceDel.registered = true
+    ZenOS.changes = {}
+    local i = 1
+    while ticks[i] do ticks[i]() i = i + 1 end -- runs ticks they schedule too
+    eq(Virtual.catalog_sig, sig, "reload finds the same cloud books")
+    -- ZenOS redraws the folder (on its next tick, after the delete's own
+    -- redraw) when told of the deleted file.
+    eq(#ZenOS.changes, 1, "ZenOS told once, after the reload")
+    local told_del = {}
+    for _j, p in ipairs(ZenOS.changes[1] or {}) do told_del[p] = true end
+    check(told_del[path], "ZenOS told of the deleted file")
+    ZenSourceDel.registered = was_registered_del
+
+    -- Several at once: entries back before deleteSelectedFiles redraws;
+    -- files it couldn't delete keep their own entry.
+    f = io.open(path, "w"); f:write("x"); f:close()
+    local stuck = folder .. "/Bo Writer - Other Book.epub"
+    f = io.open(stuck, "w"); f:write("x"); f:close()
+    UIManager.nextTick = function(_self, fn) fn() end
+    Library.load()
+    eq(#Virtual.books, 0, "both downloaded")
+    -- KOReader's deleteSelectedFiles, as a stand-in: one file can't be
+    -- deleted; it redraws (here: looks at the entries) after deleting.
+    local saved_delete, saved_delete_file = FileManager.deleteSelectedFiles, FileManager.deleteFile
+    local seen_during
+    FileManager.deleteSelectedFiles = function(self)
+        os.remove(path)
+        self.selected_files[path] = nil
+        seen_during = Virtual.isVirtual(cloud_path)
+    end
+    Library.installDeleteHooks()
+    ticks = {}
+    UIManager.nextTick = function(_self, fn) table.insert(ticks, fn) end
+    FileManager.deleteSelectedFiles({ selected_files = { [path] = true, [stuck] = true } })
+    check(seen_during, "deleted book's cloud entry there when the list is redrawn")
+    check(not Virtual.isVirtual(stuck), "file not deleted: no cloud entry for it")
+    i = 1
+    while ticks[i] do ticks[i]() i = i + 1 end
+    check(Virtual.isVirtual(cloud_path) and not Virtual.isVirtual(stuck),
+        "reload agrees")
+    FileManager.deleteSelectedFiles, FileManager.deleteFile = saved_delete, saved_delete_file
+    os.remove(stuck)
+    UIManager.nextTick = function(_self, fn) fn() end
+
+    -- The library folder setting is a symlink: KOReader's delete dialog
+    -- passes the file's real path, and the cloud entry still comes back.
+    local link = TMP .. "/library-link"
+    os.execute(string.format("ln -s '%s' '%s'", folder, link))
+    Library.save("folder", link)
+    f = io.open(path, "w"); f:write("x"); f:close()
+    Library.load()
+    local link_cloud = link .. "/Ann Author - Kept Book.epub"
+    check(not Virtual.isVirtual(link_cloud), "symlinked folder: downloaded")
+    local real_file = require("ffi/util").realpath(path)
+    check(real_file and real_file:sub(1, #link) ~= link, "deleted by its real path")
+    check(FileManager.deleteFile(FileManager, real_file, true), "deleted by real path")
+    check(Virtual.isVirtual(link_cloud), "symlinked folder: cloud entry back")
+    Library.save("folder", folder)
+    os.remove(link)
+    Library.load()
+
+    -- Deleting a cloud entry or a file elsewhere doesn't reload.
+    local loads, real_load = 0, Library.load
+    Library.load = function() loads = loads + 1 end
+    local other = TMP .. "/elsewhere.epub"
+    f = io.open(other, "w"); f:write("x"); f:close()
+    FileManager.deleteFile(FileManager, other, true)
+    eq(loads, 0, "file outside the library: no reload")
+    Library.load = real_load
+
+    Library.server, UIManager.nextTick = real_server, real_tick
+    Virtual.setCatalog(nil, {})
+end
+
+-- Books moved (Library.booksMoved) ---------------------------------------------------
+
+do
+    local Library = require("athenaeum/library")
+    local ReadHistory = require("readhistory")
+    local ReadCollection = require("readcollection")
+    local ZenSourceMod = require("athenaeum/zenos/zenos_source")
+    local folder = TMP .. "/movedlib"
+    rmrf(folder); mkdir(folder)
+    local zen_told, real_changed = {}, ZenSourceMod.changed
+    ZenSourceMod.changed = function(paths) table.insert(zen_told, table.concat(paths or {}, ">")) end
+    local function moved(old, new) Library.booksMoved({ { old, new } }) end
+    local function entry(path) return ReadHistory.hist[ReadHistory:getIndexByFile(path) or 0] end
+    local function saved()
+        local out = {}
+        for _i, e in ipairs(Library.settings().history_cloud or {}) do out[e.file] = e.time end
+        return out
+    end
+    local function touch(path) local f = io.open(path, "w"); f:write("x"); f:close() end
+
+    -- A cloud entry moved to another cloud path (a file took its name).
+    local cloud_old, cloud_new = folder .. "/Ann - Cloud.epub", folder .. "/Ann - Cloud (2).epub"
+    local other = folder .. "/Other.epub"
+    touch(other)
+    ReadHistory.hist = {
+        { time = 500, file = other, text = "Other.epub", dim = false, select_enabled = true },
+        { time = 300, file = cloud_old, text = "Ann - Cloud.epub", dim = false, select_enabled = false },
+    }
+    ReadHistory:_flush()
+    Library.save("history_cloud", { { file = cloud_old, time = 300 } })
+    moved(cloud_old, cloud_new)
+    check(not entry(cloud_old), "moved: no entry at the old path")
+    local e = entry(cloud_new)
+    check(e and e.time == 300 and not e.select_enabled, "moved: cloud entry at the new path, same time")
+    eq(ReadHistory:getIndexByFile(cloud_new), 2, "moved: keeps its place by time")
+    eq(saved()[cloud_new], 300, "moved: saved cloud entry follows")
+    eq(saved()[cloud_old], nil, "moved: old saved entry gone")
+    eq(zen_told[1], cloud_old .. ">" .. cloud_new, "moved: ZenOS told both paths changed")
+
+    -- A cloud entry moved to a file (another format downloaded).
+    local pdf = folder .. "/Ann - Cloud (2).pdf"
+    touch(pdf)
+    moved(cloud_new, pdf)
+    e = entry(pdf)
+    check(e and e.time == 300 and e.select_enabled, "to a file: opens")
+    eq(saved()[pdf], nil, "to a file: no longer a saved cloud entry")
+    eq(next(saved()), nil, "to a file: saved list empty")
+
+    -- A file renamed outside KOReader, both paths in the history and the
+    -- old one in a collection: one entry at the newer time, collection moved.
+    local renamed = folder .. "/Bo - Renamed.epub"
+    ReadHistory.hist = {
+        { time = 700, file = renamed, text = "Bo - Renamed.epub", dim = false, select_enabled = true },
+        { time = 600, file = other, text = "Other.epub", dim = false, select_enabled = true },
+    }
+    ReadHistory:_flush()
+    ReadCollection:addCollection("athenaeum-test")
+    ReadCollection:addItem(other, "athenaeum-test")
+    ReadCollection:write({ ["athenaeum-test"] = true })
+    os.rename(other, renamed)
+    moved(other, renamed)
+    eq(#ReadHistory.hist, 1, "renamed: one entry")
+    eq(entry(renamed) and entry(renamed).time, 700, "renamed: the newer time")
+    check(ReadCollection:isFileInCollection(renamed, "athenaeum-test"), "renamed: collection entry moved")
+    check(not ReadCollection:isFileInCollection(other, "athenaeum-test"), "renamed: old collection entry gone")
+
+    -- To a path without a file, collections are left alone (KOReader's
+    -- collections can't hold one).
+    os.remove(renamed)
+    moved(renamed, folder .. "/Bo - Gone.epub")
+    check(ReadCollection:isFileInCollection(renamed, "athenaeum-test"), "no file: collections untouched")
+    check(entry(folder .. "/Bo - Gone.epub"), "no file: the history entry still moves")
+
+    -- Nothing to do.
+    local n = #zen_told
+    moved(pdf, pdf)
+    moved(nil, pdf)
+    Library.booksMoved({})
+    eq(#zen_told, n, "same path or no path: nothing")
+    -- Several: ZenOS told once.
+    n = #zen_told
+    touch(pdf)
+    Library.booksMoved({ { folder .. "/a.epub", folder .. "/b.epub" }, { folder .. "/c.epub", pdf } })
+    eq(#zen_told - n, 1, "several moved: ZenOS told once")
+    eq(zen_told[#zen_told], folder .. "/a.epub>" .. folder .. "/b.epub>" .. folder .. "/c.epub>" .. pdf,
+        "several moved: every old and new path")
+
+    ReadCollection:removeCollection("athenaeum-test")
+    ReadCollection:write()
+    ReadHistory.hist = {}
+    ReadHistory:_flush()
+    Library.save("history_cloud", nil)
+    ZenSourceMod.changed = real_changed
+end
+
+-- One path per book: downloads and renames ------------------------------------------------
+
+do
+    local Library = require("athenaeum/library")
+    local History = require("athenaeum/zenos/history")
+    local ReadHistory = require("readhistory")
+    local UIManager = require("ui/uimanager")
+    local folder = TMP .. "/stablelib"
+    rmrf(folder); mkdir(folder)
+    local server = { url = "http://stable.invalid/opds", username = "u" }
+    local real_server, real_tick = Library.server, UIManager.nextTick
+    Library.server = function() return server end
+    UIManager.nextTick = function(_self, fn) fn() end
+    Library.save("folder", folder)
+    Library.save("history_cloud", nil)
+    local S1 = "bbbbbbbb-0000-4000-8000-000000000001"
+    local S2 = "bbbbbbbb-0000-4000-8000-000000000002"
+    local store = Store.open(Library.dbPath(server), false)
+    store:upsertBooks({
+        { uuid = S1, title = "Cloud", authors = { "Ann" },
+          formats = { { type = "application/epub+zip", href = "/d/1/epub/" } } },
+        { uuid = S2, title = "Held", authors = { "Bo" } },
+    }, 1)
+    store:close()
+    local held = folder .. "/Bo - Held.epub"
+    local f = io.open(held, "w"); f:write("x"); f:close()
+    local function entry(path) return ReadHistory.hist[ReadHistory:getIndexByFile(path) or 0] end
+    Library.installHistory()
+    Library.load()
+
+    -- A cloud book's entry (as Concordance puts one in) and a downloaded one's.
+    local cloud = folder .. "/Ann - Cloud.epub"
+    ReadHistory.hist = {
+        { time = 300, file = cloud, text = "x", dim = false, select_enabled = false },
+        { time = 200, file = held, text = "x", dim = false, select_enabled = true },
+    }
+    ReadHistory:_flush()
+    local saved = {}
+    for _i, se in ipairs(Library.settings().history_cloud or {}) do saved[se.file] = se end
+    check(saved[cloud] and saved[cloud].id == S1 and saved[cloud].time == 300, "saved cloud entry with its ID")
+    check(not saved[held], "a file isn't saved")
+    -- 0.9's paths aren't known any more: an entry at one is a missing file.
+    local old = folder .. "/cloud-" .. S1 .. ".epub"
+    check(not History.isCloudPath(old), "a cloud-<id> path isn't a cloud entry")
+    local e
+
+    -- A cloud entry before the catalog is loaded: known by the saved list.
+    Virtual.setCatalog(nil, {})
+    check(History.isCloudPath(cloud), "before loading: a saved cloud entry")
+    check(not History.isCloudPath(held), "a file isn't")
+    check(not History.isCloudPath(folder .. "/Unknown.epub"), "an unknown path isn't")
+    Library.load()
+
+    -- Downloads go to the cloud entry's path.
+    local book = { id = S1, title = "Cloud", authors = { "Ann" } }
+    eq(Library.downloadName(S1, book, "epub", folder), "Ann - Cloud.epub", "download: the cloud entry's name")
+    eq(Library.downloadName(S1, book, "pdf", folder), "Ann - Cloud.pdf", "another format: same stem")
+    eq(Library.downloadName("nope", book, "epub", folder), "Ann - Cloud.epub", "no name: as before")
+
+    -- A different book's file turns up with the cloud book's name: the
+    -- book is renamed, and its history entry follows.
+    local intruder = folder .. "/Ann - Cloud.epub"
+    f = io.open(intruder, "w"); f:write("other"); f:close()
+    local attr = lfs.attributes(intruder)
+    store = Store.open(Library.dbPath(server), false)
+    store:setLocalFile(intruder, { mtime = attr.modification, size = attr.size, uuids = {},
+        title = "Something Else", authors = { "Zed" } })
+    store:close()
+    eq(Library.downloadName(S1, book, "epub", folder), "Ann - Cloud (2).epub", "download: the name is taken")
+    Library.load()
+    local bumped = folder .. "/Ann - Cloud (2).epub"
+    eq(Virtual.by_id[S1] and Virtual.by_id[S1].path, bumped, "renamed past the file")
+    e = entry(bumped)
+    check(e and e.time == 300 and not e.select_enabled, "history entry followed")
+    eq(Library.downloadName(S1, book, "epub", folder), "Ann - Cloud (2).epub", "downloads follow")
+
+    ReadHistory.hist = {}
+    ReadHistory:_flush()
+    Library.save("history_cloud", nil)
+    Library.server, UIManager.nextTick = real_server, real_tick
+    Library.save("folder", nil)
+    Virtual.setCatalog(nil, {})
+end
+
+-- Concordance: what it's told, and the state it gives back -------------------------------------
+
+do
+    local Library = require("athenaeum/library")
+    local Virtual = require("athenaeum/zenos/virtual")
+    local saved = { Library.catalog, Library.matched, Library.by_title, Library.file_info, Library.on_device }
+    local A_ID, B_ID, C_ID = "AAAAAAAA-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2",
+        "00000000-0000-4000-8000-0000000000c3"
+    Library.catalog = {
+        { id = A_ID, title = "By UUID", authors = { "Ann" } },
+        { id = B_ID, title = "By Title", authors = { "Bo", "Cy" } },
+        { id = C_ID, title = "A PDF", authors = {} },
+    }
+    Library.matched = { [A_ID] = "/lib/a.epub", [B_ID] = "/lib/b.epub", [C_ID] = "/lib/c.pdf" }
+    Library.by_title = { [B_ID] = true }
+    Library.file_info = { ["/lib/a.epub"] = { md5 = "ma" }, ["/lib/b.epub"] = { md5 = "mb" }, ["/lib/c.pdf"] = { md5 = "mc" } }
+    Library.on_device = { ["/lib/b.epub"] = true, ["/lib/a.epub"] = true, ["/lib/c.pdf"] = true }
+    eq(table.concat(Library.localFiles(), ","), "/lib/a.epub,/lib/b.epub,/lib/c.pdf", "local files for Concordance")
+    local links = Library.links()
+    eq(#links, 2, "links: files that don't name the book's UUID")
+    eq(links[1].path .. " " .. links[1].md5 .. " " .. links[1].uuids[1] .. " " .. links[1].authors,
+        "/lib/b.epub mb " .. B_ID .. " Bo\nCy", "link: matched by title")
+    eq(links[2].path .. " " .. links[2].uuids[1], "/lib/c.pdf " .. C_ID, "link: a PDF")
+    Library.file_info["/lib/c.pdf"].md5 = nil
+    eq(#Library.links(), 1, "links: not until the file's MD5 is known")
+
+    -- Without Concordance: no state.
+    package.loaded["concordance/identity"] = nil
+    eq(Library.stateText(A_ID), nil, "no Concordance: no state")
+    local ZenSource_history = require("athenaeum/zenos/zenos_source").history
+    eq(#ZenSource_history(), 0, "no Concordance: no books waiting for the history")
+    local listener
+    local states = {}
+    local THIS = {}
+    package.loaded["concordance/identity"] = {
+        THIS_DEVICE = THIS,
+        available = function() return true end,
+        bookState = function(uuids) return states[uuids[1]] end,
+        onChanged = function(key, fn) listener = { key, fn } end,
+    }
+    eq(Library.stateText(A_ID), nil, "Concordance knows nothing: no state")
+    eq(#ZenSource_history(), 0, "older Concordance: no books waiting for the history")
+    package.loaded["concordance/identity"].pendingHistory = function()
+        return { { file = "/lib/cloud-a.epub", time = 1700000000 } }
+    end
+    eq(ZenSource_history()[1].file, "/lib/cloud-a.epub", "books waiting for the history, from Concordance")
+    package.loaded["concordance/identity"].pendingHistory = nil
+    check(listener and listener[1] == "athenaeum", "listens for Concordance's changes")
+    local t = os.time{ year = 2026, month = 10, day = 5, hour = 12 }
+    states[A_ID] = { status = "complete", rating = 4, last_read = t, last_device = "Kobo Forma" }
+    eq(Library.stateText(A_ID), "Finished · ★★★★☆ · Last read 5 Oct 2026 on Kobo Forma", "state line")
+    states[A_ID] = { status = "abandoned", last_read = t, last_device = THIS }
+    eq(Library.stateText(A_ID), "On hold · Last read 5 Oct 2026 on this device", "on hold, on this device")
+    states[A_ID] = { status = "reading", last_read = t }
+    eq(Library.stateText(A_ID), "Reading · Last read 5 Oct 2026", "device not named")
+    states[A_ID] = { rating = 9 }
+    eq(Library.stateText(A_ID), nil, "nonsense rating: nothing to say")
+    states[A_ID] = { status = "reading" }
+    eq(Virtual.stateText(A_ID), "Reading", "the details sheet asks the library")
+    local ZenSource = require("athenaeum/zenos/zenos_source")
+    local Badge = require("athenaeum/zenos/badge")
+    local real_by_path = Virtual.by_path
+    Virtual.by_path = { ["/lib/cloud-a.epub"] = { id = A_ID } }
+    eq(ZenSource.state("/lib/cloud-a.epub").status, "reading", "ZenOS gets the cloud book's state")
+    eq(Badge.kind("/lib/cloud-a.epub"), "cloud", "the badge shows no state")
+    eq(ZenSource.state("/lib/elsewhere.epub"), nil, "no state for books not in the catalog")
+    -- The library's downloaded books (ZenOS asks only while they have no
+    -- sidecar here): their catalog book's state, with the rating.
+    states[A_ID] = { status = "complete", status_at = 1700000000, rating = 5 }
+    local st = ZenSource.state("/lib/a.epub")
+    eq(st and (st.status .. " " .. st.rating), "complete 5", "a matched file gets its book's state")
+    eq(st.finished_at, 1700000000, "finished: the status's date")
+    states[A_ID] = { status = "reading", status_at = 1700000000 }
+    eq(ZenSource.state("/lib/a.epub").finished_at, nil, "not finished: no date")
+    states[A_ID] = { status = "complete", rating = 5 }
+    Library.copies = { ["/lib/a copy.epub"] = A_ID }
+    Library.on_device["/lib/a copy.epub"] = true
+    eq(ZenSource.state("/lib/a copy.epub").status, "complete", "a second copy too")
+    states[A_ID] = { rating = 3 }
+    eq(ZenSource.state("/lib/a.epub").rating, 3, "a rating alone")
+    states[A_ID] = { last_read = t }
+    eq(ZenSource.state("/lib/a.epub"), nil, "neither status nor rating: nothing")
+    states[A_ID] = { status = "reading" }
+    Library.unmatch({ "/lib/a.epub" })
+    eq(ZenSource.state("/lib/a.epub"), nil, "unmatched (deleted): nothing")
+    Library.restoreMatched({ ["/lib/a.epub"] = A_ID }) -- the file isn't really there
+    eq(ZenSource.state("/lib/a.epub"), nil, "not restored without its file")
+    Library.on_device["/lib/a copy.epub"], Library.copies = nil, nil
+    -- A cloud book's status, set from its details (Concordance): a "Read
+    -- status" row opening a menu drawn like ZenOS's.
+    local full = { title = "By UUID", authors = { "Ann" } }
+    local plain = #Library.detailsButtons(A_ID, full, function() end)
+    local sets = {}
+    package.loaded["concordance/identity"].setBookState = function(id, values, info)
+        sets[#sets + 1] = { id = id, values = values, info = info }
+        return 1
+    end
+    states[A_ID] = { status = "reading", rating = 3 }
+    local closed = 0
+    local rows = Library.detailsButtons(A_ID, full, function() closed = closed + 1 end)
+    eq(#rows, plain + 1, "with Concordance: one Read status row (no rating row)")
+    check(rows[#rows][1].text:find("Read status", 1, true) ~= nil and rows[#rows][1].align == "left",
+        "the Read status row")
+    local menu_closed = 0
+    local function closeMenu() menu_closed = menu_closed + 1 end
+    local srows = Library.statusRows(A_ID, full, closeMenu)
+    local function label(i) return (srows[i][1].text:gsub("^[^%w]*%s%s", "")) end
+    eq(#srows, 4, "four statuses, one per row")
+    eq(label(1) .. "|" .. label(2) .. "|" .. label(3) .. "|" .. label(4),
+        "Unread|Reading  ✓|On hold|Finished", "status rows, the current one ticked")
+    check(srows[2][1].enabled == false and srows[4][1].enabled ~= false and srows[1][1].align == "left",
+        "the current status can't be chosen again")
+    srows[4][1].callback()
+    eq(sets[1].id .. " " .. sets[1].values.status .. " " .. sets[1].info.title .. " " .. sets[1].info.authors[1],
+        A_ID .. " complete By UUID Ann", "finished: set in Concordance, with the book's title and authors")
+    eq(menu_closed, 1, "the menu closed")
+    srows[1][1].callback()
+    eq(sets[2].values.status, false, "unread: the status cleared")
+    states[A_ID] = nil
+    srows = Library.statusRows(A_ID, full, closeMenu)
+    check(label(1) == "Unread  ✓" and srows[1][1].enabled == false and srows[2][1].enabled ~= false,
+        "nothing known: unread")
+    local notified = {}
+    local real_notification = package.loaded["ui/widget/notification"]
+    package.loaded["ui/widget/notification"] = {
+        SOURCE_ALWAYS_SHOW = 1, notify = function(_self, text) notified[#notified + 1] = text end,
+    }
+    package.loaded["concordance/identity"].setBookState = function() return nil, "disk full" end
+    srows[2][1].callback()
+    eq(notified[1], "Couldn't save the book's status.", "a failure is reported")
+    package.loaded["concordance/identity"].setBookState = function() error("Concordance bug") end
+    srows[2][1].callback()
+    eq(#notified, 2, "an error too")
+    eq(menu_closed, 4, "the menu closed each time")
+    package.loaded["ui/widget/notification"] = real_notification
+    package.loaded["concordance/identity"].setBookState = nil
+    -- Downloading from the details: one format, a plain row; several, a
+    -- "Download" row opening a menu of them, the preferred first.
+    local real_download = Library.download
+    local downloads = {}
+    Library.download = function(id, opts) downloads[#downloads + 1] = { id = id, ext = opts.ext, open = opts.open } end
+    local one = Library.detailsButtons(A_ID, { formats = { { href = "/x/a.epub" } } }, function() end)
+    check(not one[1][1].text:find("\u{E841}", 1, true) and one[1][1].text:find("Download", 1, true)
+        and one[1][1].align == "left", "one format: a plain Download row")
+    one[1][1].callback()
+    eq(downloads[1] and downloads[1].ext, "epub", "one format: downloaded")
+    local formats = { { href = "/x/a.pdf" }, { href = "/x/a.epub" }, { href = "/x/a.mobi" } }
+    local several = Library.detailsButtons(A_ID, { formats = formats }, function() end)
+    check(several[2][1].text:find("Download & read", 1, true) ~= nil, "Download & read second")
+    several[2][1].callback()
+    check(downloads[2].ext == "epub" and downloads[2].open, "Download & read: the preferred format")
+    check(not several[3] or not several[3][1].text:find("Download", 1, true), "no row per format on the sheet")
+    local fclosed = 0
+    local frows = Library.formatRows(A_ID, require("athenaeum/folder/downloads").choices(formats),
+        function() fclosed = fclosed + 1 end)
+    local function flabel(i) return (frows[i][1].text:gsub("^[^%w]*%s%s", "")) end
+    eq(#frows, 3, "a row per format")
+    eq(flabel(1) .. "|" .. flabel(2) .. "|" .. flabel(3), "EPUB|PDF|MOBI", "the preferred first")
+    check(frows[1][1].align == "left", "left-aligned, as ZenOS's menus")
+    frows[2][1].callback()
+    check(fclosed == 1 and downloads[3].ext == "pdf" and not downloads[3].open, "a format chosen: menu closed, downloaded")
+    Library.download = real_download
+    package.loaded["concordance/identity"].bookState = function() error("boom") end
+    eq(Virtual.stateText(A_ID), nil, "a Concordance error leaves the line out")
+    eq(ZenSource.state("/lib/cloud-a.epub"), nil, "a Concordance error leaves the status out")
+    Virtual.by_path = real_by_path
+    package.loaded["concordance/identity"] = nil
+    -- For Concordance to withdraw links: every file with its MD5, and what's in the catalog.
+    Library.file_info["/lib/stray.pdf"] = { md5 = "ms" }
+    Library.file_info["/lib/unread.pdf"] = {}
+    local ff = Library.folderFiles()
+    eq(#ff, 3, "folder files: those with an MD5")
+    eq(ff[3].path .. " " .. ff[3].md5, "/lib/stray.pdf ms", "folder files: unmatched ones too")
+    check(Library.inCatalog(A_ID:lower()) and Library.inCatalog(B_ID:upper()) and not Library.inCatalog("nope")
+        and not Library.inCatalog(nil), "in the catalog, whatever the case")
+    Library.catalog = {}
+    check(not Library.inCatalog(A_ID), "another catalog: looked up afresh")
+    Library.catalog, Library.matched, Library.by_title, Library.file_info, Library.on_device = unpack(saved)
+end
+
+-- Catalog metadata for downloaded books: over the file's own, under custom
+-- metadata; CoverBrowser's cached rows brought up to date.
+
+do
+    local Library = require("athenaeum/library")
+    local BookInfo = require("apps/filemanager/filemanagerbookinfo")
+    local real_extend = BookInfo.extendProps
+    local folder = TMP .. "/catalogmeta"
+    lfs.mkdir(folder)
+    Library.save("folder", folder)
+    local book, mine, other = folder .. "/Ann - Old.epub", folder .. "/Mine.epub", TMP .. "/elsewhere/Old.epub"
+    local saved = { Library.catalog, Library.matched, Library.copies, Library.on_device }
+    Library.catalog = {
+        { id = "m1", title = "New Title", authors = { "Ann", "Bo" }, series = "Saga", tags = { "gothic", "classic" } },
+        { id = "m2", title = "Catalog Mine", authors = { "Cy" }, series = "Other", series_index = 2 },
+    }
+    Library.matched = { m1 = book, m2 = mine }
+    Library.copies = {}
+    Library.on_device = { [book] = true, [mine] = true }
+    os.execute("mkdir -p '" .. folder .. "/Mine.sdr'")
+    local f = io.open(folder .. "/Mine.sdr/custom_metadata.lua", "w")
+    f:write('return { custom_props = { title = "My Title" } }\n')
+    f:close()
+
+    Library.installCatalogMetadataHook()
+    check(BookInfo.extendProps ~= real_extend, "extendProps hooked")
+    local own = { title = "Old", authors = "Ann", series = "Saga", series_index = 3, language = "en",
+                  keywords = "fiction", pages = 10 }
+    local p = BookInfo.extendProps(own, book)
+    eq(p.title, "New Title", "catalog title over the file's")
+    eq(p.authors, "Ann\nBo", "catalog authors")
+    eq(p.keywords, "gothic\nclassic", "catalog tags as keywords")
+    eq(p.series_index, 3, "no series number in the catalog: the file's")
+    eq(p.language, "en", "the file's language kept")
+    eq(p.pages, 10, "pages kept")
+    eq(own.title, "Old", "the file's props not changed")
+    p = BookInfo.extendProps({ title = "Mine (file)", series_index = 7 }, mine)
+    eq(p.title, "My Title", "custom metadata over the catalog")
+    eq(p.authors, "Cy", "catalog authors under no override")
+    eq(p.series_index, 2, "the catalog's series number")
+    eq(BookInfo.extendProps({ title = "Old" }, other).title, "Old", "books outside the library: their own")
+    eq(BookInfo.extendProps({ title = "Old" }).title, "Old", "no path: their own")
+
+    -- CoverBrowser's cached rows (a stand-in: path -> row).
+    local rows = {
+        [book] = { title = "Old", authors = "Ann", series = "Saga", series_index = 3, keywords = "fiction" },
+        [mine] = { title = "My Title", authors = "Cy", series = "Other", series_index = 2 },
+        [folder .. "/Unmatched.epub"] = { title = "U", authors = "U" },
+    }
+    local set_calls = {}
+    local bim = {
+        openDbConnection = function() end,
+        setBookInfoProperties = function(_self, path, props)
+            set_calls[#set_calls + 1] = path
+            for k, v in pairs(props) do rows[path][k] = v end
+        end,
+        db_conn = { prepare = function()
+            local list, i, stmt = {}, 0, {}
+            function stmt:bind(n, prefix)
+                for path, r in pairs(rows) do
+                    if path:sub(1, n) == prefix then
+                        local dir, name = path:match("^(.*/)([^/]+)$")
+                        list[#list + 1] = { dir, name, r.title, r.authors, r.series, r.series_index, r.keywords }
+                    end
+                end
+                return self
+            end
+            function stmt:step(out)
+                i = i + 1
+                if not list[i] then return nil end
+                for k = 1, 7 do out[k] = list[i][k] end
+                return out
+            end
+            function stmt:close() end
+            return stmt
+        end },
+    }
+    ZenOS.changes = {}
+    local updated = Library.refreshCatalogMetadata(bim)
+    eq(table.concat(updated, " "), book, "only the out-of-date row updated")
+    eq(rows[book].title .. "|" .. rows[book].authors .. "|" .. rows[book].keywords,
+        "New Title|Ann\nBo|gothic\nclassic", "row brought up to the catalog")
+    eq(rows[book].series_index, 3, "the file's series number left")
+    eq(rows[mine].title, "My Title", "custom title left in the row")
+    eq(rows[folder .. "/Unmatched.epub"].title, "U", "files not in the catalog left")
+    check(ZenOS.changes[1] and ZenOS.changes[1][1] == book, "ZenOS told of the changed book")
+    set_calls = {}
+    eq(#Library.refreshCatalogMetadata(bim), 0, "up to date: nothing written")
+    eq(#set_calls, 0, "no writes the second time")
+    eq(#Library.refreshCatalogMetadata({}), 0, "no CoverBrowser: nothing done")
+
+    BookInfo.extendProps = real_extend
+    Library.catalog, Library.matched, Library.copies, Library.on_device = unpack(saved)
+end
+
+-- The menu: groups in order, every entry explained.
+
+do
+    local Library = require("athenaeum/library")
+    local function labels(items)
+        local out = {}
+        for _i, item in ipairs(items) do
+            local text = item.text or (item.text_func and item.text_func()) or "?"
+            table.insert(out, (text:gsub(":.*$", "")))
+            check(item.help_text ~= nil or text:find("^Check for updates") or text:find("^Automatic updates"),
+                "menu entry explained: " .. text)
+        end
+        return table.concat(out, " | ")
+    end
+    local items = Library.menuEntry(nil).sub_item_table_func()
+    eq(labels(items),
+        "Quick sync now | Full sync now | Download missing covers | Refresh all covers | Quick sync automatically | Full sync | Catalog | Folder"
+        .. " | Mark cloud books | Mark books on this device | Mark books not in the catalog"
+        .. " | Status | Timings",
+        "menu")
+    for _i, item in ipairs(items) do
+        if item.text == "Mark books not in the catalog" then
+            check(item.separator, "display group ends after the badges")
+        end
+    end
+end

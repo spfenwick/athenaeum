@@ -8,7 +8,7 @@ and tapping a cloud result (its details).
 
     CL_URL=… CL_USER=… CL_PASS=… python3 tests/athenaeum/e2e_badge_search.py \
         --koreader <emulator>/koreader --zenos ~/Documents/GitHub/zen_os.koplugin \
-        --catalog /tmp/proto-a/catalog.json --out /tmp/e2e-badge
+        --catalog /tmp/catalog-snapshot/catalog.json --out /tmp/e2e-badge
 """
 
 from __future__ import annotations
@@ -24,8 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e_covers  # noqa: E402
 import e2e_download  # noqa: E402
-import proto_b  # noqa: E402
-import proto_c  # noqa: E402
+import harness  # noqa: E402
 
 EXTRA = """
     if kind == "cl_show_file" then
@@ -104,7 +103,7 @@ def main() -> int:
     sys.path.insert(0, str(args.zenos / "spec/python"))
     import fixtures as fx  # noqa: E402
     import zen_driver as zd  # noqa: E402
-    proto_b.DRIVER_EXTENSION += proto_c.EXTRA_COMMANDS + e2e_covers.EXTRA + e2e_download.EXTRA + EXTRA
+    harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + e2e_covers.EXTRA + e2e_download.EXTRA + EXTRA
 
     catalog = json.loads(args.catalog.read_text())
     by_author = collections.Counter(b["authors"][0] for b in catalog if b["authors"])
@@ -119,15 +118,15 @@ def main() -> int:
     report: dict = {"book": book["title"], "author": author, "author_books": by_author[author],
                     "other_author": other, "other_books": by_author[other]}
 
-    s = proto_c.Session(args, zd, fx, "badge")
+    s = harness.Session(args, zd, fx, "badge")
     try:
         settings = s.ko_home / "settings"
         (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
         (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
         server = {"title": "My eBooks", "url": os.environ["CL_URL"],
                   "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + proto_b.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + proto_b.lua({
+        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
+        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
             "home_dir": str(s.library),
             "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
                              "folder": str(s.library), "badge_local": True},
@@ -135,18 +134,18 @@ def main() -> int:
         s.launches = 1
         root = s.tmp / "rt1"
         root.mkdir()
-        s.runtime = proto_b.stage_runtime(args.koreader, args.zenos,
+        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
                                           args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
         s.socket = s.tmp / "driver1.sock"
         s.process = zd.launch(s.runtime, s.ko_home, s.socket, library_dir=s.library,
                               initialize_settings=False, env_overrides=e2e_covers.FORMA)
         zd.wait_for_socket(s.socket, timeout=60)
-        proto_b.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(
+        harness.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(
             s.cmd("athenaeum_visible")), 300, "first sync")
 
         # Download the book (a real EPUB, with its cover).
         s.cmd("cl_details_buttons", id=book["uuid"], press=True, row=1, col=2)
-        st = proto_b.wait_for(lambda: (lambda r: r if r.get("file") and not r.get("downloading") else None)(
+        st = harness.wait_for(lambda: (lambda r: r if r.get("file") and not r.get("downloading") else None)(
             s.cmd("cl_book_state", id=book["uuid"])), 120, "download")
         path = st["file"]
         report["file"] = path.rsplit("/", 1)[-1]
@@ -164,7 +163,7 @@ def main() -> int:
             def shown():
                 r = s.cmd("cl_search_results")
                 return r if r.get("open") or r.get("top_text") else None
-            r = proto_b.wait_for(shown, 30, "search " + query)
+            r = harness.wait_for(shown, 30, "search " + query)
             time.sleep(3)
             r = s.cmd("cl_search_results")
             items = r.get("items") or []

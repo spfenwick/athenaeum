@@ -28,7 +28,7 @@ keeps those entries working:
                             from history")
 
 A book's entry is at its path whether it's downloaded or not: where its
-file is, or would be ("Author - Title.epub", STABLE_PATHS_PLAN.md). So a
+file is, or would be ("Author - Title.epub", docs/STABLE_PATHS_PLAN.md). So a
 download or a delete changes only whether the entry opens a file.
 
 After each catalog load (History.reconcile): entries with a file open it,
@@ -275,7 +275,7 @@ end
 -- Long-press only: a tap goes through filemanagerutil.openFile, where ZenOS
 -- asks the sources (open()), with ReaderUI:showReader's hook behind it.
 -- ZenOS's long-press reaches showContextMenu too, but without saying it's
--- from the history, so there'd be no "Remove from history" (ZENOS_PRS.md,
+-- from the history, so there'd be no "Remove from history" (Concordance's ZENOS_PRS.md,
 -- #11).
 function History.wrapHistoryMenu(manager)
     local menu = manager and manager.booklist_menu
