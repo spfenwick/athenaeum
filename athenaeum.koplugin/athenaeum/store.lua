@@ -85,7 +85,6 @@ local function split(s)
     for line in s:gmatch("[^\n]+") do table.insert(out, line) end
     return out
 end
-Store.split = split
 
 --- Opens (and creates or upgrades) the database at path.
 -- wal: use WAL journaling (KOReader's Device:canUseWAL()).

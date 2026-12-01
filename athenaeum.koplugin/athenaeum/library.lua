@@ -40,6 +40,7 @@ local Matcher = require("athenaeum/matcher")
 local Names = require("athenaeum/names")
 local Settings = require("athenaeum/settings")
 local Store = require("athenaeum/store")
+local Subprocess = require("athenaeum/subprocess")
 local Timing = require("athenaeum/timing")
 local Virtual = require("athenaeum/virtual")
 
@@ -200,8 +201,17 @@ local function catalogIdForFile(path)
     return path_ids[path]
 end
 
+--- The catalog books not on the device (shown as cloud books).
+local function cloudBooks(books, matched)
+    local cloud = {}
+    for _i, b in ipairs(books or {}) do
+        if not matched[b.id] then cloud[#cloud + 1] = b end
+    end
+    return cloud
+end
+
 -- What a load depends on, besides the catalog and the folder's files.
-local function loadKey(server, folder, s)
+local function loadKey(server, folder)
     return table.concat({ server and server.url or "", server and server.username or "",
         folder or "" }, "\0")
 end
@@ -224,7 +234,7 @@ function Library.load()
         Virtual.covers_dir = nil
         showCatalog(folder, {})
         Guard.call("history", History.reconcile)
-        Library.loaded_key = loadKey(server, folder, s)
+        Library.loaded_key = loadKey(server, folder)
         return
     end
     local t_load = Timing.start()
@@ -243,10 +253,7 @@ function Library.load()
     local matched, unmatched, by_title, copies, file_names = Matcher.match(folder, files, books)
     Timing.record("catalog: match local files", Timing.since(t0))
     local renamed = Library.nameBooks(server, books, matched, file_names, unnamed)
-    local cloud = {}
-    for _i, b in ipairs(books) do
-        if not matched[b.id] then table.insert(cloud, b) end
-    end
+    local cloud = cloudBooks(books, matched)
     Library.catalog = books -- every catalog book, in the database's order
     Library.matched = matched
     Library.copies = copies or {}
@@ -271,7 +278,7 @@ function Library.load()
     Timing.record("catalog: show in folder", Timing.since(t0))
     Timing.record("catalog: load", Timing.since(t_load),
         string.format("%d cloud books, %d on this device", #cloud, #books - #cloud))
-    Library.loaded_key = loadKey(server, folder, s)
+    Library.loaded_key = loadKey(server, folder)
     -- Downloaded books shown with the catalog's metadata (cached rows made
     -- before it was loaded, or before it changed).
     if not Library.fixture then Guard.call("metadata", Library.refreshCatalogMetadata) end
@@ -322,10 +329,7 @@ function Library.booksMoved(moves)
             paths[#paths + 1] = new
         end
     end
-    if #paths > 0 then
-        local ok, err = pcall(ZenSource.changed, paths)
-        if not ok then logger.warn("Athenaeum: telling ZenOS books moved:", err) end
-    end
+    if #paths > 0 then ZenSource.changed(paths) end
 end
 
 --- The books nameBooks() gave another name (a file took a cloud book's
@@ -387,8 +391,7 @@ local function reloadSoon(after_delete, paths)
         if after_delete then
             local home_paths = deleted_paths
             deleted_paths = {}
-            local ok, err = pcall(ZenSource.changed, home_paths)
-            if not ok then logger.warn("Athenaeum: telling ZenOS about a delete:", err) end
+            ZenSource.changed(home_paths)
         end
     end)
 end
@@ -401,8 +404,7 @@ local function tellDeleted(changed)
     local paths = {}
     for path in pairs(changed) do paths[#paths + 1] = path end
     if #paths == 0 then return paths end
-    local ok, err = pcall(ZenSource.changed, paths)
-    if not ok then logger.warn("Athenaeum: telling ZenOS about a delete:", err) end
+    ZenSource.changed(paths)
     return paths
 end
 
@@ -431,11 +433,7 @@ function Library.unmatch(paths)
     path_ids = nil
     if next(changed) == nil or not Library.catalog then return changed end
     -- As Library.load() builds it, so the reload finds nothing new to show.
-    local cloud = {}
-    for _i, b in ipairs(Library.catalog) do
-        if not Library.matched[b.id] then cloud[#cloud + 1] = b end
-    end
-    Virtual.setCatalog(Library.folder(), cloud)
+    Virtual.setCatalog(Library.folder(), cloudBooks(Library.catalog, Library.matched))
     return changed
 end
 
@@ -450,13 +448,7 @@ function Library.restoreMatched(changed)
         end
     end
     path_ids = nil
-    if any then
-        local cloud = {}
-        for _i, b in ipairs(Library.catalog or {}) do
-            if not Library.matched[b.id] then cloud[#cloud + 1] = b end
-        end
-        Virtual.setCatalog(Library.folder(), cloud)
-    end
+    if any then Virtual.setCatalog(Library.folder(), cloudBooks(Library.catalog, Library.matched)) end
 end
 
 --- Where this device has the catalog book with one of these UUIDs (its
@@ -492,8 +484,7 @@ end
 function Library.redrawStates()
     if not next(Virtual.by_path) then return end
     -- ZenOS shows the statuses itself too (in its badges, filters, Home).
-    local ok, err = pcall(ZenSource.statesChanged)
-    if not ok then logger.warn("Athenaeum: telling ZenOS of new book states:", err) end
+    ZenSource.statesChanged()
     for _i, w in ipairs(UIManager._window_stack or {}) do
         if w.widget then UIManager:setDirty(w.widget, "ui") end
     end
@@ -926,10 +917,6 @@ local function runJob(server, folder, mode, db_path, wal, covers_dir, opts)
     return result
 end
 
-function Library.isSyncing()
-    return Library.job ~= nil
-end
-
 local function notify(text)
     local Notification = require("ui/widget/notification")
     Notification:notify(text, Notification.SOURCE_ALWAYS_SHOW)
@@ -995,10 +982,9 @@ function Library.sync(mode, quiet, opts)
         opts.retry_before, opts.manual = os.time(), not quiet
     end
     local db_path, wal, covers_dir = Library.dbPath(server), Device:canUseWAL(), Library.coversDir(server)
-    local pid, fd = ffiutil.runInSubProcess(function(_pid, child_fd)
-        local result = runJob(server, folder, mode, db_path, wal, covers_dir, opts)
-        ffiutil.writeToFD(child_fd, require("dump")(result), true)
-    end, true)
+    local pid, fd = Subprocess.start(function()
+        return runJob(server, folder, mode, db_path, wal, covers_dir, opts)
+    end)
     if not pid then
         if not quiet then notify(T(_("Athenæum: %1 failed: %2"), jobName(mode), tostring(fd))) end
         return false
@@ -1045,19 +1031,12 @@ Library._listingMayHaveChanged, Library._coversWanted = listingMayHaveChanged, c
 local function pollJob()
     local job = Library.job
     if not job then return end
-    if not ffiutil.isSubProcessDone(job.pid) then
+    local done, result = Subprocess.collect(job, "sync result")
+    if not done then
         UIManager:scheduleIn(1, Library.poll)
         return
     end
-    local data = ffiutil.readAllFromFD(job.fd)
     Library.job = nil
-    local result
-    local chunk = data and data ~= "" and loadstring("return " .. data, "sync result")
-    if chunk then
-        setfenv(chunk, {})
-        local ok, res = pcall(chunk)
-        result = ok and type(res) == "table" and res or nil
-    end
     local is_covers = job.mode == "covers" or job.mode == "prefetch"
     local crashes = 0
     if not result and is_covers then
@@ -1230,7 +1209,7 @@ function Library.onFileManagerReady()
     -- Reopened (after reading): the cloud books are still loaded. The
     -- background check below reloads them if files changed.
     local reopened = Library.loaded_key ~= nil
-        and Library.loaded_key == loadKey(server, folder, Library.settings())
+        and Library.loaded_key == loadKey(server, folder)
     if not reopened then Library.load() end
     if server then
         UIManager:unschedule(scheduledCheck)
@@ -1336,8 +1315,7 @@ function Library.downloaded(book, result, opts)
         -- Other views listing the book (Home, Authors, Series, ...) show the
         -- file. (At another path, when a file had the book's name: the load
         -- gave the book the file's name, and booksMoved told them.)
-        local ok, err = pcall(ZenSource.changed, { cloud_path })
-        if not ok then logger.warn("Athenaeum: redrawing views after a download:", err) end
+        ZenSource.changed({ cloud_path })
     end
     -- Concordance reads the new file's identity before it's first opened, so
     -- other versions' highlights, status... apply at once.
