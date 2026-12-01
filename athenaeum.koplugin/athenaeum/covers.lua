@@ -24,8 +24,7 @@ local Covers = {
     job = nil,      -- { pid, fd, books }
     pending = {},   -- id -> book, asked for while a job runs
     pending_count = 0,
-    on_done = nil,  -- function(results) after each job, in the UI process
-    on_arrived = nil, -- function(books) whose cover state a job changed, before on_done
+    on_arrived = nil, -- function(books) whose cover state a job changed
     current = nil,  -- function(book) -> the catalog's table for that book now, or nil
 }
 
@@ -273,10 +272,9 @@ end
 local function start(books)
     local cfg = Covers.config
     if not cfg or #books == 0 then return false end
-    local ffiutil = require("ffi/util")
     local list = {}
     for _i, b in ipairs(books) do table.insert(list, { id = b.id, href = b.cover_href }) end
-    local pid, fd = ffiutil.runInSubProcess(function(_pid, child_fd)
+    local pid, fd = require("athenaeum/subprocess").start(function()
         local Store = require("athenaeum/store")
         local Http = require("athenaeum/http")
         local result
@@ -286,8 +284,8 @@ local function start(books)
             store:close()
         end)
         if not ok then result = { error = tostring(err), results = {} } end
-        ffiutil.writeToFD(child_fd, require("dump")(result), true)
-    end, true)
+        return result
+    end)
     if not pid then
         logger.warn("Athenaeum: can't start cover download", fd)
         return false
@@ -334,22 +332,13 @@ end
 local function pollCovers()
     local job = Covers.job
     if not job then return end
-    local ffiutil = require("ffi/util")
-    local UIManager = require("ui/uimanager")
-    if not ffiutil.isSubProcessDone(job.pid) then
-        UIManager:scheduleIn(0.5, Covers.poll)
+    local done, result = require("athenaeum/subprocess").collect(job, "covers result")
+    if not done then
+        require("ui/uimanager"):scheduleIn(0.5, Covers.poll)
         return
     end
     -- Not busy any more, whatever happens below.
     Covers.job = nil
-    local data = ffiutil.readAllFromFD(job.fd)
-    local result
-    local chunk = data and data ~= "" and loadstring("return " .. data, "covers result")
-    if chunk then
-        setfenv(chunk, {})
-        local ok, res = pcall(chunk)
-        result = ok and type(res) == "table" and res or nil
-    end
     result = result or { error = "the cover download stopped unexpectedly", results = {} }
     if result.error then logger.warn("Athenaeum: covers:", result.error) end
     local Timing = require("athenaeum/timing")
@@ -405,7 +394,6 @@ local function pollCovers()
         local ok, err = pcall(Covers.on_arrived, reported)
         if not ok then logger.warn("Athenaeum: covers: on_arrived:", err) end
     end
-    if Covers.on_done then Covers.on_done(result) end
 end
 
 function Covers.poll()

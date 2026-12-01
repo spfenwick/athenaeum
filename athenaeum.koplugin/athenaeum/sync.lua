@@ -26,7 +26,6 @@ local MAX_PAGES = 2000 -- safety net against a feed whose "next" never ends
 function Sync.new(o)
     assert(o.store and o.root and o.fetch, "Sync.new needs store, root and fetch")
     o.now = o.now or os.time
-    o.progress = o.progress or function() end
     o.clock = o.clock or Timing.clock
     o.requests = 0
     -- Milliseconds spent in each part, and bytes received.
@@ -179,7 +178,6 @@ function Sync:full()
         end)
         added = added + res
         seen = seen + #feed.books
-        self.progress("books", page, seen)
     end)
     if not ok then return nil, perr end
     -- A list with no books at all is more likely a login that expired, or
@@ -233,7 +231,6 @@ function Sync:syncSeries(series_url, stamp)
         if not okp then store:rollback(); error(pages) end
         if not pages then store:rollback(); return nil, perr end
         store:commit()
-        self.progress("series", i, #list)
     end
     store:clearSeriesNotSeen(stamp)
     return in_series

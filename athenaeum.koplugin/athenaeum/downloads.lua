@@ -159,19 +159,10 @@ local poll
 local function pollDownload()
     local job = Downloads.job
     if not job then return end
-    local ffiutil = require("ffi/util")
-    local UIManager = require("ui/uimanager")
-    if not ffiutil.isSubProcessDone(job.pid) then
-        UIManager:scheduleIn(0.5, poll)
+    local done, result = require("athenaeum/subprocess").collect(job, "download result")
+    if not done then
+        require("ui/uimanager"):scheduleIn(0.5, poll)
         return
-    end
-    local data = ffiutil.readAllFromFD(job.fd)
-    local result
-    local chunk = data and data ~= "" and loadstring("return " .. data, "download result")
-    if chunk then
-        setfenv(chunk, {})
-        local ok, res = pcall(chunk)
-        result = ok and type(res) == "table" and res or nil
     end
     result = result or { error = "the download stopped unexpectedly" }
     result.ms = require("athenaeum/timing").since(job.t0)
@@ -185,22 +176,14 @@ end
 poll = function() return require("athenaeum/guard").call("jobs", pollDownload) end
 
 start = function(req)
-    local ffiutil = require("ffi/util")
     local server, url, path = req.server, req.url, req.path
-    local pid, fd = ffiutil.runInSubProcess(function(_pid, child_fd)
+    local pid, fd = require("athenaeum/subprocess").start(function()
         local Http = require("athenaeum/http")
         local ok, res, err = pcall(Downloads.fetch, function(u, p) return Http.download(server, u, p) end,
             url, path)
-        local result
-        if not ok then
-            result = { error = tostring(res) }
-        elseif not res then
-            result = { error = err }
-        else
-            result = res
-        end
-        ffiutil.writeToFD(child_fd, require("dump")(result), true)
-    end, true)
+        if not ok then return { error = tostring(res) } end
+        return res or { error = err }
+    end)
     if not pid then
         req.on_done({ error = "can't start the download: " .. tostring(fd) })
         return
