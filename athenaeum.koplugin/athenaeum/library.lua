@@ -66,13 +66,28 @@ package.loaded["athenaeum/library"] = Library
 
 -- Settings ----------------------------------------------------------------------
 
--- In settings/athenaeum/settings.lua (see settings.lua).
-function Library.settings()
-    return Settings.all()
+-- In settings/athenaeum/settings.lua and shared.lua (see support/settings.lua).
+Library.settings, Library.save = Settings.all, Settings.save
+
+-- The cover badges (zenos/badge.lua): each one's setting, its switch in
+-- Badge, and whether it's on without a setting. The menu's items for them
+-- are in library/menu.lua.
+Library.BADGES = {
+    { key = "badge_cloud", switch = "cloud_enabled", default = true },
+    { key = "badge_local", switch = "local_enabled", default = false },
+    { key = "badge_noncloud", switch = "noncloud_enabled", default = false },
+}
+
+--- Whether a badge (one of Library.BADGES) is on.
+function Library.badgeOn(badge)
+    local value = Library.settings()[badge.key]
+    if badge.default then return value ~= false end
+    return value == true
 end
 
-function Library.save(key, value)
-    Settings.save(key, value)
+--- Turns Badge's switches on or off as the settings say.
+function Library.applyBadges()
+    for _i, badge in ipairs(Library.BADGES) do Badge[badge.switch] = Library.badgeOn(badge) end
 end
 
 --- Redraws the file browser after a badge setting changed (ZenOS repaints
@@ -171,17 +186,49 @@ end
 -- path -> catalog ID for the library's files of catalog books (matched files
 -- and second copies), built when first needed from the matches it names;
 -- nil after they change in place (unmatch, restoreMatched).
-local path_ids, path_ids_of
+-- Lookups over the loaded catalog, built when first needed and again
+-- once Library.catalog, matched or copies is a new table (each load makes
+-- new ones). unmatch() and restoreMatched() change matched in place, so
+-- they drop it (lookups = nil).
+--   book      id -> catalog book
+--   lower     lowercase id -> true
+--   file      path -> id: matched files and second copies
+--   matched   path -> id: matched files only
+local lookups, lookups_of = nil, {}
+local function lookup()
+    if lookups and lookups_of[1] == Library.catalog and lookups_of[2] == Library.matched
+            and lookups_of[3] == Library.copies then
+        return lookups
+    end
+    local l = { book = {}, lower = {}, file = {}, matched = {} }
+    for _i, b in ipairs(Library.catalog or {}) do
+        l.book[b.id] = b
+        l.lower[b.id:lower()] = true
+    end
+    for path, id in pairs(Library.copies or {}) do l.file[path] = id end
+    for id, path in pairs(Library.matched or {}) do
+        l.file[path] = id
+        l.matched[path] = id
+    end
+    lookups, lookups_of = l, { Library.catalog, Library.matched, Library.copies }
+    return l
+end
 
---- The catalog ID of a file in the library folder, or nil.
+--- The catalog book with this ID (as last loaded), or nil.
+function Library.catalogBook(id)
+    return lookup().book[id]
+end
+
+--- Whether the catalog (as last read) has a book with this ID, in any case.
+function Library.inCatalog(id)
+    return type(id) == "string" and lookup().lower[id:lower()] == true
+end
+
+--- The catalog ID of a file in the library folder (a matched file or a
+-- second copy), or nil.
 local function catalogIdForFile(path)
     if not (Library.on_device and Library.on_device[path]) then return nil end
-    if not path_ids or path_ids_of[1] ~= Library.matched or path_ids_of[2] ~= Library.copies then
-        path_ids, path_ids_of = {}, { Library.matched, Library.copies }
-        for p, id in pairs(Library.copies or {}) do path_ids[p] = id end
-        for id, p in pairs(Library.matched or {}) do path_ids[p] = id end
-    end
-    return path_ids[path]
+    return lookup().file[path]
 end
 
 --- The catalog books not on the device (shown as cloud books).
@@ -202,11 +249,8 @@ end
 --- Reads the catalog, matches local files, and updates the cloud books shown.
 function Library.load()
     local server, folder = Library.server(), Library.folder()
-    local s = Library.settings()
     Library.loaded_key = nil -- set once loaded
-    Badge.cloud_enabled = s.badge_cloud ~= false
-    Badge.local_enabled = s.badge_local == true
-    Badge.noncloud_enabled = s.badge_noncloud == true
+    Library.applyBadges()
     if not server or not folder then
         Library.stats = {}
         Library.catalog = {}
@@ -393,9 +437,7 @@ end
 
 --- The catalog ID of a downloaded book's file, or nil.
 local function idForPath(path)
-    for id, p in pairs(Library.matched or {}) do
-        if p == path then return id end
-    end
+    return lookup().matched[path]
 end
 
 --- Shows these deleted files' catalog books as cloud books straight away,
@@ -413,7 +455,7 @@ function Library.unmatch(paths)
             changed[path] = id
         end
     end
-    path_ids = nil
+    lookups = nil
     if next(changed) == nil or not Library.catalog then return changed end
     -- As Library.load() builds it, so the reload finds nothing new to show.
     Virtual.setCatalog(Library.folder(), cloudBooks(Library.catalog, Library.matched))
@@ -430,7 +472,7 @@ function Library.restoreMatched(changed)
             any = true
         end
     end
-    path_ids = nil
+    lookups = nil
     if any then Virtual.setCatalog(Library.folder(), cloudBooks(Library.catalog, Library.matched)) end
 end
 
@@ -593,17 +635,11 @@ function Library.downloaded(book, result, opts)
         store:markCoversStale({ book.id })
         store:close()
     end
-    local cloud_path
-    for _i, b in ipairs(Virtual.books) do
-        if b.id == book.id then cloud_path = b.path; break end
-    end
+    local entry = Virtual.by_id[book.id]
+    local cloud_path = entry and entry.path
     Library.load() -- redraws the library folder if it's shown
-    for _i, b in ipairs(Library.catalog or {}) do
-        if b.id == book.id then
-            if b.cover_stale then Covers.request({ b }) end
-            break
-        end
-    end
+    local loaded = Library.catalogBook(book.id)
+    if loaded and loaded.cover_stale then Covers.request({ loaded }) end
     if cloud_path == result.path then
         -- Other views listing the book (Home, Authors, Series, ...) show the
         -- file. (At another path, when a file had the book's name: the load
