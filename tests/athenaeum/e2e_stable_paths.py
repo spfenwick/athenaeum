@@ -18,7 +18,6 @@ No network: downloads come from a local HTTP server, and syncs are off.
 
 from __future__ import annotations
 
-import argparse
 import http.server
 import io
 import json
@@ -198,17 +197,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--koreader", type=Path, required=True)
-    parser.add_argument("--zenos", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--keep", action="store_true")
-    args = parser.parse_args()
-    args.koreader, args.zenos = args.koreader.resolve(), args.zenos.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(args.zenos / "spec/python"))
-    import zen_driver as zd  # noqa: E402
-    harness.DRIVER_EXTENSION += EXTRA
+    args, zd, _fx = harness.setup(EXTRA)
 
     Handler.files = {f"/dl/{b['uuid']}.epub": epub_bytes(b["uuid"], b["title"], b["authors"][0])
                      for b in BOOKS}

@@ -17,7 +17,6 @@ Exits 1 if a check fails.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -63,18 +62,7 @@ EXTRA = """
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--koreader", type=Path, required=True)
-    parser.add_argument("--zenos", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--keep", action="store_true")
-    args = parser.parse_args()
-    args.koreader, args.zenos = args.koreader.resolve(), args.zenos.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(args.zenos / "spec/python"))
-    import fixtures as fx  # noqa: E402
-    import zen_driver as zd  # noqa: E402
-    harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + EXTRA
+    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA)
     report: dict = {}
     checks: dict = {}
 

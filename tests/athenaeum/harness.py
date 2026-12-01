@@ -10,10 +10,12 @@ it before staging) and EXTRA_COMMANDS.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
 import socket
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -142,6 +144,32 @@ EXTRA_COMMANDS = """
         return { ok = true }
     end
 """
+
+
+def setup(*extensions: str, catalog: bool = False):
+    """An e2e script's start: parses its arguments (--koreader, --zenos, --out,
+    --keep, and --catalog when asked for), makes --out, loads ZenOS's test
+    driver and fixtures (its spec/python), and adds the script's driver
+    commands (extensions) to DRIVER_EXTENSION. Returns args, the driver
+    module and the fixtures module."""
+    global DRIVER_EXTENSION
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--koreader", type=Path, required=True,
+                        help="a KOReader emulator's koreader folder")
+    parser.add_argument("--zenos", type=Path, required=True, help="a ZenOS checkout")
+    if catalog:
+        parser.add_argument("--catalog", type=Path, required=True,
+                            help="catalog.json from catalog_snapshot.py")
+    parser.add_argument("--out", type=Path, required=True, help="where reports and screenshots go")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary KOReader home")
+    args = parser.parse_args()
+    args.koreader, args.zenos = args.koreader.resolve(), args.zenos.resolve()
+    args.out.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(args.zenos / "spec/python"))
+    import fixtures  # noqa: E402 (ZenOS's spec/python)
+    import zen_driver  # noqa: E402
+    DRIVER_EXTENSION += "".join(extensions)
+    return args, zen_driver, fixtures
 
 
 def stage_runtime(koreader: Path, zenos: Path, driver_plugin: Path, root: Path,
