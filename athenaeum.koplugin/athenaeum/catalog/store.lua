@@ -152,22 +152,27 @@ function Store:close()
     end
 end
 
+--- Runs one statement with these values bound. Returns its first row, if
+-- any.
+function Store:run(sql, ...)
+    local stmt = self.conn:prepare(sql)
+    local row = stmt:bind(...):step()
+    stmt:close()
+    return row
+end
+
 function Store:begin() self.conn:exec("BEGIN;") end
 function Store:commit() self.conn:exec("COMMIT;") end
 function Store:rollback() pcall(self.conn.exec, self.conn, "ROLLBACK;") end
 
 function Store:getMeta(key)
-    local stmt = self.conn:prepare("SELECT value FROM meta WHERE key = ?;")
-    local row = stmt:bind(key):step()
+    local row = self:run("SELECT value FROM meta WHERE key = ?;", key)
     local value = row and row[1]
-    stmt:close()
     return value ~= nil and tostring(value) or nil
 end
 
 function Store:setMeta(key, value)
-    local stmt = self.conn:prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);")
-    stmt:bind(key, value ~= nil and tostring(value) or nil):step()
-    stmt:close()
+    self:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);", key, value ~= nil and tostring(value) or nil)
 end
 
 local UPSERT = [[
@@ -234,24 +239,18 @@ end
 --- Deletes books not seen by the full crawl stamped `seen`. Returns the count.
 function Store:deleteUnseen(seen)
     local before = self:count()
-    local stmt = self.conn:prepare("DELETE FROM books WHERE seen IS NULL OR seen <> ?;")
-    stmt:bind(seen):step()
-    stmt:close()
+    self:run("DELETE FROM books WHERE seen IS NULL OR seen <> ?;", seen)
     return before - self:count()
 end
 
 function Store:setSeries(uuid, name, index, seen)
-    local stmt = self.conn:prepare(
-        "UPDATE books SET series = ?, series_index = ?, series_seen = ? WHERE uuid = ?;")
-    stmt:bind(name, index, seen, uuid):step()
-    stmt:close()
+    self:run("UPDATE books SET series = ?, series_index = ?, series_seen = ? WHERE uuid = ?;",
+        name, index, seen, uuid)
 end
 
 function Store:clearSeriesNotSeen(seen)
-    local stmt = self.conn:prepare(
-        "UPDATE books SET series = NULL, series_index = NULL WHERE series_seen IS NULL OR series_seen <> ?;")
-    stmt:bind(seen):step()
-    stmt:close()
+    self:run("UPDATE books SET series = NULL, series_index = NULL WHERE series_seen IS NULL OR series_seen <> ?;",
+        seen)
 end
 
 function Store:count()
@@ -259,10 +258,7 @@ function Store:count()
 end
 
 function Store:has(uuid)
-    local stmt = self.conn:prepare("SELECT 1 FROM books WHERE uuid = ?;")
-    local found = stmt:bind(uuid):step() ~= nil
-    stmt:close()
-    return found
+    return self:run("SELECT 1 FROM books WHERE uuid = ?;", uuid) ~= nil
 end
 
 -- Listing rows split their authors and tags only when they're used.
@@ -368,10 +364,9 @@ end
 
 --- One book with everything, for the details sheet.
 function Store:getBook(uuid)
-    local stmt = self.conn:prepare([[SELECT uuid, calibre_id, title, authors, tags,
+    local row = self:run([[SELECT uuid, calibre_id, title, authors, tags,
         language, publisher, published, added, pages, summary, formats, cover, size,
-        series, series_index FROM books WHERE uuid = ?;]])
-    local row = stmt:bind(uuid):step()
+        series, series_index FROM books WHERE uuid = ?;]], uuid)
     local book
     if row then
         book = {
@@ -383,7 +378,6 @@ function Store:getBook(uuid)
         }
         book.formats = parseFormats(row[12])
     end
-    stmt:close()
     return book
 end
 
@@ -393,32 +387,24 @@ end
 -- image size). v: { etag, modified, checked } from the response, or nil.
 function Store:setCover(uuid, file, w, h, v)
     v = v or {}
-    local stmt = self.conn:prepare([[UPDATE books SET cover_file = ?, cover_w = ?, cover_h = ?,
+    self:run([[UPDATE books SET cover_file = ?, cover_w = ?, cover_h = ?,
         cover_failed = NULL, cover_stale = NULL, cover_etag = ?, cover_modified = ?, cover_checked = ?
-        WHERE uuid = ?;]])
-    stmt:bind(file, w, h, v.etag, v.modified, v.checked, uuid):step()
-    stmt:close()
+        WHERE uuid = ?;]], file, w, h, v.etag, v.modified, v.checked, uuid)
 end
 
 --- The server said the cover kept is still current (304).
 function Store:setCoverUnchanged(uuid, when)
-    local stmt = self.conn:prepare(
-        "UPDATE books SET cover_stale = NULL, cover_failed = NULL, cover_checked = ? WHERE uuid = ?;")
-    stmt:bind(when, uuid):step()
-    stmt:close()
+    self:run("UPDATE books SET cover_stale = NULL, cover_failed = NULL, cover_checked = ? WHERE uuid = ?;",
+        when, uuid)
 end
 
 --- Renames a cover file (moved to another place in the covers folder).
 function Store:moveCoverFile(old, new)
-    local stmt = self.conn:prepare("UPDATE books SET cover_file = ? WHERE cover_file = ?;")
-    stmt:bind(new, old):step()
-    stmt:close()
+    self:run("UPDATE books SET cover_file = ? WHERE cover_file = ?;", new, old)
 end
 
 function Store:setCoverFailed(uuid, when)
-    local stmt = self.conn:prepare("UPDATE books SET cover_failed = ? WHERE uuid = ?;")
-    stmt:bind(when, uuid):step()
-    stmt:close()
+    self:run("UPDATE books SET cover_failed = ? WHERE uuid = ?;", when, uuid)
 end
 
 --- Books with a cover on the server but not here (or out of date, see
@@ -494,16 +480,13 @@ function Store:localFiles()
 end
 
 function Store:setLocalFile(path, info)
-    local stmt = self.conn:prepare([[INSERT OR REPLACE INTO local_files
-        (path, mtime, size, uuids, title, authors, md5) VALUES (?, ?, ?, ?, ?, ?, ?);]])
-    stmt:bind(path, info.mtime, info.size, join(info.uuids), info.title, join(info.authors), info.md5):step()
-    stmt:close()
+    self:run([[INSERT OR REPLACE INTO local_files
+        (path, mtime, size, uuids, title, authors, md5) VALUES (?, ?, ?, ?, ?, ?, ?);]],
+        path, info.mtime, info.size, join(info.uuids), info.title, join(info.authors), info.md5)
 end
 
 function Store:removeLocalFile(path)
-    local stmt = self.conn:prepare("DELETE FROM local_files WHERE path = ?;")
-    stmt:bind(path):step()
-    stmt:close()
+    self:run("DELETE FROM local_files WHERE path = ?;", path)
 end
 
 return Store
