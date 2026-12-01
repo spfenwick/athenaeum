@@ -331,7 +331,7 @@ function Library.nameBooks(server, books, matched, file_names, unnamed)
     return changes
 end
 
---- Catalog books' paths changed (STABLE_PATHS_PLAN.md: another format
+--- Catalog books' paths changed (docs/STABLE_PATHS_PLAN.md: another format
 -- downloaded, a file renamed outside KOReader, one of two copies deleted,
 -- a file taking a cloud book's name): { { old, new }, … }. Their history
 -- and collection entries follow them, and ZenOS is told both paths

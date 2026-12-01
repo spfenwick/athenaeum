@@ -40,12 +40,12 @@ common/book_sources.lua, which the plugin requires). ZenOS then shows them:
   Concordance's entries (athenaeum/zenos/history.lua keeps cloud ones there)
   are what every history view reads, ZenOS's History tab included, and
   ZenOS skips a history() entry for a book already in it. See
-  INFORMATION_ARCHITECTURE.md, #4.
+  Concordance's INFORMATION_ARCHITECTURE.md, #4.
 
 Athenaeum used to hook filemanagerutil.openFile, the file chooser's
 showFileDialog and the file browser's onMenuSelect/onMenuHold, for ZenOS
 views that didn't ask the sources; it now needs a ZenOS that does
-(ZENOS_PRS.md, #1). Until 0.9.14 getGroupedByTags was hooked too, to list
+(Concordance's ZENOS_PRS.md, #1). Until 0.9.14 getGroupedByTags was hooked too, to list
 each book once per tag; ZenOS was never found adding a book twice, so it was
 removed. There's no setting to leave cloud books out of the groups (the
 old "zenos_groups"): they're in the library folder, so they're in the

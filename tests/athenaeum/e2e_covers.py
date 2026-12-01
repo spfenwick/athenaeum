@@ -17,8 +17,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import proto_b  # noqa: E402
-import proto_c  # noqa: E402
+import harness  # noqa: E402
 
 FORMA = {"EMULATE_READER_W": "1440", "EMULATE_READER_H": "1920", "EMULATE_READER_DPI": "300"}
 
@@ -71,16 +70,16 @@ def main() -> int:
     sys.path.insert(0, str(args.zenos / "spec/python"))
     import fixtures as fx  # noqa: E402
     import zen_driver as zd  # noqa: E402
-    proto_b.DRIVER_EXTENSION += proto_c.EXTRA_COMMANDS + EXTRA
+    harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + EXTRA
 
-    s = proto_c.Session(args, zd, fx, "covers")
+    s = harness.Session(args, zd, fx, "covers")
     report: dict = {}
 
     def launch() -> None:
         s.launches += 1
         root = s.tmp / f"rt{s.launches}"
         root.mkdir()
-        s.runtime = proto_b.stage_runtime(args.koreader, args.zenos,
+        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
                                           args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
         s.socket = s.tmp / f"driver{s.launches}.sock"
         s.started_at = time.monotonic()
@@ -100,7 +99,7 @@ def main() -> int:
                 return v
             return None
         try:
-            v = proto_b.wait_for(done, timeout, label)
+            v = harness.wait_for(done, timeout, label)
         except TimeoutError:
             v = visible()
         cloud = [i for i in v.get("items", []) if i["virtual"]]
@@ -119,8 +118,8 @@ def main() -> int:
         (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
         server = {"title": "My eBooks", "url": os.environ["CL_URL"],
                   "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + proto_b.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + proto_b.lua({
+        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
+        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
             "home_dir": str(s.library),
             "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
                              "folder": str(s.library)},
@@ -133,7 +132,7 @@ def main() -> int:
             v = visible()
             r = v.get("last_result") or {}
             return v if r.get("sync") or r.get("error") else None
-        v = proto_b.wait_for(synced, 300, "first sync")
+        v = harness.wait_for(synced, 300, "first sync")
         report["first_sync_seconds"] = round(time.monotonic() - started, 1)
         report["first_sync"] = (v.get("last_result") or {}).get("sync")
 
@@ -157,7 +156,7 @@ def main() -> int:
             r = v.get("last_result") or {}
             return v if not v.get("library_job") and r.get("mode") == "prefetch" else None
         try:
-            v = proto_b.wait_for(prefetch_done, 300, "cover prefetch")
+            v = harness.wait_for(prefetch_done, 300, "cover prefetch")
             report["prefetch"] = {"seconds_after_list": round(time.monotonic() - started, 1),
                                   "result": (v.get("last_result") or {}).get("covers"),
                                   "stats": v.get("stats")}

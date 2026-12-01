@@ -1,10 +1,12 @@
-"""Prototype A: what does syncing a Calibre-Web Automated catalog cost?
+"""Catalog snapshot: a Calibre-Web Automated catalog as JSON (catalog.json,
+the --catalog of the e2e scripts that need a server), and what syncing it
+costs (report.json).
 
 Read-only: fetches catalog feeds, a few JSON book records and a few covers.
 Never downloads books. Credentials come from the environment:
 
     CL_URL=https://example.org CL_USER=me CL_PASS=secret \
-        python3 tests/athenaeum/proto_a.py --out /tmp/proto-a
+        python3 tests/athenaeum/catalog_snapshot.py --out /tmp/catalog-snapshot
 
 Writes report.json (timings, sizes, data checks) and catalog.json (the
 parsed catalog) to --out. catalog.json holds your library's metadata, so

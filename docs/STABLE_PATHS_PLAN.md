@@ -20,7 +20,7 @@ Written 2026-11-25. Steps 1-5 done 2026-11-25; step 6 (the Kobo) to do.
   Collections on delete: deferred (see "KOReader's collections only hold
   files").
 - Step 5: doc comments (`virtual.lua`, `history.lua`,
-  `zenos_source.lua`), INFORMATION_ARCHITECTURE.md (#4) and ZENOS_PRS.md
+  `zenos_source.lua`), Concordance's INFORMATION_ARCHITECTURE.md (#4) and Concordance's ZENOS_PRS.md
   (#4: `moved()` now only for rare path changes; the listing half matters
   more). Little dead code was left after step 4; `book.filename` stays (it's
   the listing's file name).
@@ -54,7 +54,7 @@ to carry state across that switch:
 - `library.lua`: `showCloudInViews`, `cloudPathFor`, `homePaths`, and the
   `ZenSource.moved` calls in `Library.downloaded` and the delete hooks
 - `zenos_source.lua`: `ZenSource.moved`, and ZenOS's `BookSources.moved`
-  (ZENOS_PRS.md #4), which exists for this case
+  (Concordance's ZENOS_PRS.md #4), which exists for this case
 - Symptoms: "List (basic)" shows `cloud-<uuid>`. Any view that shows file
   names needs special handling.
 
@@ -260,7 +260,7 @@ releases. (Removed 2026-11-25: every device had run it.)
   the delete hooks (replaced by `ZenSource.changed`).
 - `virtual.lua`: `PREFIX`, `book.filename`.
 - The `display_filename` idea (reverted 2026-11-25) isn't needed.
-- ZENOS_PRS.md #4 (`BookSources.moved`): Athenæum still uses it, but only
+- Concordance's ZENOS_PRS.md #4 (`BookSources.moved`): Athenæum still uses it, but only
   for rare path changes. Re-check whether it's worth keeping in the PR.
 
 ## What stays
@@ -315,8 +315,8 @@ Each step should leave the plugin working, with tests. Run
    (unit tests: auto-remove on and off, several collections, a second
    copy, a file not in the catalog).
 5. Remove dead code. Update the doc comments in `virtual.lua`,
-   `history.lua` and `zenos_source.lua`, plus INFORMATION_ARCHITECTURE.md
-   and ZENOS_PRS.md.
+   `history.lua` and `zenos_source.lua`, plus Concordance's INFORMATION_ARCHITECTURE.md
+   and Concordance's ZENOS_PRS.md.
 6. Emulator e2e: basic list names, download and delete from the folder,
    Home, Authors/Series (risk 1), History, To Be Read and collections
    kept after a delete (single and multi-select, from the file browser

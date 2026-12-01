@@ -10,7 +10,7 @@
 
     CL_URL=… CL_USER=… CL_PASS=… python3 tests/athenaeum/e2e_download.py \
         --koreader <emulator>/koreader --zenos ~/Documents/GitHub/zen_os.koplugin \
-        --catalog /tmp/proto-a/catalog.json --out /tmp/e2e-download
+        --catalog /tmp/catalog-snapshot/catalog.json --out /tmp/e2e-download
 
 Downloads two small books into a temporary folder (deleted afterwards).
 """
@@ -26,8 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e_covers  # noqa: E402
-import proto_b  # noqa: E402
-import proto_c  # noqa: E402
+import harness  # noqa: E402
 
 EXTRA = """
     if kind == "cl_set_online" then
@@ -105,7 +104,7 @@ def main() -> int:
     sys.path.insert(0, str(args.zenos / "spec/python"))
     import fixtures as fx  # noqa: E402
     import zen_driver as zd  # noqa: E402
-    proto_b.DRIVER_EXTENSION += proto_c.EXTRA_COMMANDS + e2e_covers.EXTRA + EXTRA
+    harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + e2e_covers.EXTRA + EXTRA
 
     catalog = json.loads(args.catalog.read_text())
     small = sorted((b for b in catalog if len(b["formats"]) == 1 and "epub" in b["formats"][0]["type"]
@@ -115,15 +114,15 @@ def main() -> int:
     report: dict = {"book_a": [book_a["title"], book_a["formats"][0]["size"]],
                     "book_b": [book_b["title"], book_b["formats"][0]["size"]]}
 
-    s = proto_c.Session(args, zd, fx, "dl")
+    s = harness.Session(args, zd, fx, "dl")
     try:
         settings = s.ko_home / "settings"
         (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
         (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
         server = {"title": "My eBooks", "url": os.environ["CL_URL"],
                   "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
-        (settings / "opds.lua").write_text("return " + proto_b.lua({"servers": [server]}) + "\n")
-        (s.ko_home / "settings.reader.lua").write_text("return " + proto_b.lua({
+        (settings / "opds.lua").write_text("return " + harness.lua({"servers": [server]}) + "\n")
+        (s.ko_home / "settings.reader.lua").write_text("return " + harness.lua({
             "home_dir": str(s.library),
             "athenaeum": {"server": {"url": server["url"], "username": server["username"]},
                              "folder": str(s.library)},
@@ -131,7 +130,7 @@ def main() -> int:
         s.launches = 1
         root = s.tmp / "rt1"
         root.mkdir()
-        s.runtime = proto_b.stage_runtime(args.koreader, args.zenos,
+        s.runtime = harness.stage_runtime(args.koreader, args.zenos,
                                           args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
         s.socket = s.tmp / "driver1.sock"
         s.started_at = time.monotonic()
@@ -142,7 +141,7 @@ def main() -> int:
         def visible():
             return s.cmd("athenaeum_visible")
 
-        proto_b.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(visible()),
+        harness.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(visible()),
                          300, "first sync")
         s.cmd("set_library_display_mode", mode="mosaic_image")
         time.sleep(1)
@@ -165,7 +164,7 @@ def main() -> int:
             cloud = [i for i in v["items"] if i["virtual"]]
             return v if cloud and all(i["cover"] or i["failed"] for i in cloud) else None
         try:
-            v = proto_b.wait_for(covered, 60, "covers after Wi-Fi connected")
+            v = harness.wait_for(covered, 60, "covers after Wi-Fi connected")
             cloud = [i for i in v["items"] if i["virtual"]]
             report["after_connect"] = {"seconds": round(time.monotonic() - started, 1),
                                        "with_cover": sum(i["cover"] for i in cloud), "cloud_on_screen": len(cloud)}
@@ -182,7 +181,7 @@ def main() -> int:
         report["details_buttons"] = [b["text"] for b in buttons]
         started = time.monotonic()
         s.cmd("cl_details_buttons", id=book_a["uuid"], press=True, row=1, col=1)  # Download
-        st = proto_b.wait_for(lambda: (lambda r: r if r.get("file") and not r.get("downloading") else None)(
+        st = harness.wait_for(lambda: (lambda r: r if r.get("file") and not r.get("downloading") else None)(
             s.cmd("cl_book_state", id=book_a["uuid"])), 120, "download")
         report["download"] = {
             "seconds": round(time.monotonic() - started, 1),
@@ -196,7 +195,7 @@ def main() -> int:
 
         # Download & read.
         s.cmd("cl_details_buttons", id=book_b["uuid"], press=True, row=2, col=1)
-        st = proto_b.wait_for(lambda: (lambda r: r if r.get("reader_open") else None)(
+        st = harness.wait_for(lambda: (lambda r: r if r.get("reader_open") else None)(
             s.cmd("cl_book_state", id=book_b["uuid"])), 120, "download & read")
         report["download_and_read"] = {"reader_file": str(st["reader_file"]).rsplit("/", 1)[-1],
                                        "cloud_entry_gone": not st["cloud_entry"]}

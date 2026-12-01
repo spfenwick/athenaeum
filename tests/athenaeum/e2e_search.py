@@ -35,8 +35,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import proto_b  # noqa: E402
-import proto_c  # noqa: E402
+import harness  # noqa: E402
 
 EXTRA = r"""
     if kind == "srch" then
@@ -174,11 +173,11 @@ args.out.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(args.zenos / "spec/python"))
 import fixtures as fx  # noqa
 import zen_driver as zd  # noqa
-proto_b.DRIVER_EXTENSION += proto_c.EXTRA_COMMANDS + EXTRA
-s = proto_c.Session(args, zd, fx, "search")
+harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + EXTRA
+s = harness.Session(args, zd, fx, "search")
 report = {}
 try:
-    virtual = s.set_fixture(proto_c.small_catalog(["Cloud Atlas", "Brave Remote World"]))
+    virtual = s.set_fixture(harness.small_catalog(["Cloud Atlas", "Brave Remote World"]))
     s.start()
     s.cmd("activate_navbar_tab", id="books")
     time.sleep(6); report["listing_files"] = s.listing().get("files")
@@ -188,7 +187,7 @@ try:
     def run(label, **kw):
         s.cmd("srch", **kw)
         try:
-            proto_b.wait_for(lambda: (lambda r: r if r.get("open") else None)(s.cmd("srch_results")), 12, label)
+            harness.wait_for(lambda: (lambda r: r if r.get("open") else None)(s.cmd("srch_results")), 12, label)
         except TimeoutError:
             report[label] = "no results"
             s.cmd("athenaeum_close_top")
