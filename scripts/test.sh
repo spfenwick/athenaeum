@@ -1,5 +1,6 @@
 #!/bin/sh
-# Athenæum's quick tests: syntax, the updater, the settings files.
+# Athenæum's quick tests: syntax, lint (luacheck, when installed), the
+# updater, the settings files.
 # The rest need a KOReader emulator build: tests/athenaeum/run_tests.sh
 set -eu
 
@@ -19,5 +20,10 @@ cd "$repo_dir"
     athenaeum.koplugin/main.lua \
     athenaeum.koplugin/athenaeum/*.lua \
     athenaeum.koplugin/athenaeum/*/*.lua
+if command -v luacheck >/dev/null 2>&1; then
+    luacheck --quiet .
+else
+    echo "luacheck isn't installed: lint skipped (CI runs it)." >&2
+fi
 "$lua_bin" tests/test_updatecore.lua
 "$lua_bin" tests/test_athenaeum_settings.lua

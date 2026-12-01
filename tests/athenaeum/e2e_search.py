@@ -28,7 +28,6 @@ ZenOS's custom branch with those changes (git archive custom | tar -x -C
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import time
@@ -162,18 +161,7 @@ EXTRA = r"""
     end
 """
 
-p = argparse.ArgumentParser()
-p.add_argument("--koreader", type=Path, required=True)
-p.add_argument("--zenos", type=Path, required=True)
-p.add_argument("--out", type=Path, required=True)
-p.add_argument("--keep", action="store_true")
-args = p.parse_args()
-args.koreader, args.zenos = args.koreader.resolve(), args.zenos.resolve()
-args.out.mkdir(parents=True, exist_ok=True)
-sys.path.insert(0, str(args.zenos / "spec/python"))
-import fixtures as fx  # noqa
-import zen_driver as zd  # noqa
-harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + EXTRA
+args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA)
 s = harness.Session(args, zd, fx, "search")
 report = {}
 try:

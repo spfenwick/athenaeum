@@ -22,7 +22,6 @@ the stale order, or the check proves nothing.
 
 from __future__ import annotations
 
-import argparse
 import json
 import shutil
 import sys
@@ -88,17 +87,7 @@ EXTRA = """
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--koreader", type=Path, required=True)
-    parser.add_argument("--zenos", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--keep", action="store_true")
-    args = parser.parse_args()
-    args.koreader, args.zenos = args.koreader.resolve(), args.zenos.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(args.zenos / "spec/python"))
-    import zen_driver as zd  # noqa: E402
-    harness.DRIVER_EXTENSION += sp.EXTRA + EXTRA
+    args, zd, _fx = harness.setup(sp.EXTRA, EXTRA)
 
     tmp = Path(tempfile.mkdtemp(prefix="athenaeum-hist-order-"))
     ko_home, library = tmp / "home", tmp / "library"
