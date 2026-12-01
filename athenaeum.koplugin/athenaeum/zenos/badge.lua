@@ -8,7 +8,7 @@ Cover badges, in a circle on the bottom-right corner of the cover:
   in the catalog (default off).
 
 ZenOS paints them: the book source's badge(path) (see
-athenaeum/zenos_source.lua) gives Badge.icon(Badge.kind(path)), and ZenOS
+athenaeum/zenos/zenos_source.lua) gives Badge.icon(Badge.kind(path)), and ZenOS
 draws that icon in its badge colours wherever it draws the book's cover.
 Views ZenOS doesn't draw (KOReader's plain list, its own lists) show no
 badge.
@@ -23,8 +23,9 @@ local Badge = {
     isNonCloud = nil, -- function(path) -> true for local books not in the catalog
 }
 
--- The plugin's own cloud icons (KOReader has none).
-local ICONS = (debug.getinfo(1, "S").source:match("^@(.*)/athenaeum/[^/]*$") or ".") .. "/icons/"
+-- The plugin's own cloud icons (KOReader has none), in the plugin's folder:
+-- the one above athenaeum/ (this file is in athenaeum/zenos/).
+local ICONS = (debug.getinfo(1, "S").source:match("^@(.*)/athenaeum/[^/]+/[^/]*$") or ".") .. "/icons/"
 local CLOUD_ICON = ICONS .. "cloud.svg"
 local KIND_ICONS = {
     ["local"] = ICONS .. "check.svg",

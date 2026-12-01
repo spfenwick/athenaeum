@@ -12,13 +12,13 @@ local util = require("util")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local Covers = require("athenaeum/covers")
-local Guard = require("athenaeum/guard")
-local Matcher = require("athenaeum/matcher")
-local Store = require("athenaeum/store")
-local Subprocess = require("athenaeum/subprocess")
-local Timing = require("athenaeum/timing")
-local Virtual = require("athenaeum/virtual")
+local Covers = require("athenaeum/catalog/covers")
+local Guard = require("athenaeum/support/guard")
+local Matcher = require("athenaeum/folder/matcher")
+local Store = require("athenaeum/catalog/store")
+local Subprocess = require("athenaeum/support/subprocess")
+local Timing = require("athenaeum/support/timing")
+local Virtual = require("athenaeum/zenos/virtual")
 local Library = require("athenaeum/library")
 
 local notify, openStore, loadKey = Library.notify, Library.openStore, Library.loadKey
@@ -75,8 +75,8 @@ end
 Library.jobName = jobName -- for the Status page (menu.lua)
 
 local function runJob(server, folder, mode, db_path, wal, covers_dir, opts)
-    local Sync = require("athenaeum/sync")
-    local Http = require("athenaeum/http")
+    local Sync = require("athenaeum/catalog/sync")
+    local Http = require("athenaeum/catalog/http")
     local result = { mode = mode }
     local store = Store.open(db_path, wal)
     local ok, err = pcall(function()
@@ -292,7 +292,7 @@ local function pollJob()
     local quiet = job.quiet and not job.opts.manual
     -- An automatic sync that couldn't reach the server (even after the
     -- retry in Http.retrying) says nothing: the next automatic one tries again.
-    local offline = quiet and result.error and require("athenaeum/http").isNetworkError(result.error)
+    local offline = quiet and result.error and require("athenaeum/catalog/http").isNetworkError(result.error)
     if offline then
         logger.info("Athenaeum: automatic sync couldn't reach the server:", result.error)
     end

@@ -31,7 +31,7 @@ Only files directly in the folder are considered.
 ]]
 
 local lfs = require("libs/libkoreader-lfs")
-local Feed = require("athenaeum/feed")
+local Feed = require("athenaeum/catalog/feed")
 
 local Matcher = {}
 

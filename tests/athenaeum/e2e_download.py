@@ -57,7 +57,7 @@ EXTRA = """
         return { ok = true }
     end
     if kind == "cl_details" then
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local path = Virtual.folder .. "/cloud-" .. params.id .. ".epub"
         Virtual.showDetails(path)
         return { ok = true, shown = Virtual.by_path[path] ~= nil }
@@ -75,9 +75,9 @@ EXTRA = """
         return { ok = true, buttons = texts }
     end
     if kind == "cl_book_state" then
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local Library = package.loaded["athenaeum/library"]
-        local Downloads = package.loaded["athenaeum/downloads"]
+        local Downloads = package.loaded["athenaeum/folder/downloads"]
         local path = Virtual.folder .. "/cloud-" .. params.id .. ".epub"
         local file = Library.matched and Library.matched[params.id]
         local lfs = require("libs/libkoreader-lfs")

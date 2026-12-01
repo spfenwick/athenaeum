@@ -17,6 +17,7 @@ cd "$repo_dir"
 "$lua_bin" tests/check_lua_syntax.lua \
     athenaeum.koplugin/_meta.lua \
     athenaeum.koplugin/main.lua \
-    athenaeum.koplugin/athenaeum/*.lua
+    athenaeum.koplugin/athenaeum/*.lua \
+    athenaeum.koplugin/athenaeum/*/*.lua
 "$lua_bin" tests/test_updatecore.lua
 "$lua_bin" tests/test_athenaeum_settings.lua

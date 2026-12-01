@@ -159,13 +159,13 @@ local poll
 local function pollDownload()
     local job = Downloads.job
     if not job then return end
-    local done, result = require("athenaeum/subprocess").collect(job, "download result")
+    local done, result = require("athenaeum/support/subprocess").collect(job, "download result")
     if not done then
         require("ui/uimanager"):scheduleIn(0.5, poll)
         return
     end
     result = result or { error = "the download stopped unexpectedly" }
-    result.ms = require("athenaeum/timing").since(job.t0)
+    result.ms = require("athenaeum/support/timing").since(job.t0)
     Downloads.job = nil
     local ok, err = pcall(job.req.on_done, result)
     if not ok then logger.warn("Athenaeum: after download:", err) end
@@ -173,12 +173,12 @@ local function pollDownload()
     if next_req then start(next_req) end
 end
 
-poll = function() return require("athenaeum/guard").call("jobs", pollDownload) end
+poll = function() return require("athenaeum/support/guard").call("jobs", pollDownload) end
 
 start = function(req)
     local server, url, path = req.server, req.url, req.path
-    local pid, fd = require("athenaeum/subprocess").start(function()
-        local Http = require("athenaeum/http")
+    local pid, fd = require("athenaeum/support/subprocess").start(function()
+        local Http = require("athenaeum/catalog/http")
         local ok, res, err = pcall(Downloads.fetch, function(u, p) return Http.download(server, u, p) end,
             url, path)
         if not ok then return { error = tostring(res) } end
@@ -188,7 +188,7 @@ start = function(req)
         req.on_done({ error = "can't start the download: " .. tostring(fd) })
         return
     end
-    Downloads.job = { pid = pid, fd = fd, req = req, t0 = require("athenaeum/timing").start() }
+    Downloads.job = { pid = pid, fd = fd, req = req, t0 = require("athenaeum/support/timing").start() }
     require("ui/uimanager"):scheduleIn(0.5, poll)
 end
 

@@ -35,13 +35,13 @@ package.loaded["common/book_sources"] = {
 }
 
 local lfs = require("libs/libkoreader-lfs")
-local Feed = require("athenaeum/feed")
-local Store = require("athenaeum/store")
-local Sync = require("athenaeum/sync")
-local Matcher = require("athenaeum/matcher")
-local Virtual = require("athenaeum/virtual")
-local Covers = require("athenaeum/covers")
-local Downloads = require("athenaeum/downloads")
+local Feed = require("athenaeum/catalog/feed")
+local Store = require("athenaeum/catalog/store")
+local Sync = require("athenaeum/catalog/sync")
+local Matcher = require("athenaeum/folder/matcher")
+local Virtual = require("athenaeum/zenos/virtual")
+local Covers = require("athenaeum/catalog/covers")
+local Downloads = require("athenaeum/folder/downloads")
 
 local failures, checks = 0, 0
 local function check(cond, msg)
@@ -64,8 +64,13 @@ end
 -- Every module loads (catches mistakes in code that only runs at load time) ------------
 
 do
-    for _i, name in ipairs({ "badge", "covers", "downloads", "feed", "guard", "history", "http", "library", "matcher",
-            "store", "sync", "timing", "virtual", "zenos_source" }) do
+    -- library first: its parts (library/…) are loaded by it, never on their own.
+    for _i, name in ipairs({ "library", "library/jobs", "library/concordance", "library/metadata", "library/menu",
+            "catalog/covers", "catalog/feed", "catalog/http", "catalog/store", "catalog/sync",
+            "folder/downloads", "folder/matcher", "folder/names",
+            "zenos/badge", "zenos/details", "zenos/history", "zenos/virtual", "zenos/zenos_source",
+            "support/guard", "support/settings", "support/subprocess", "support/timing", "support/updater",
+            "support/updatecore" }) do
         local ok, err = pcall(require, "athenaeum/" .. name)
         check(ok, "module " .. name .. " loads: " .. tostring(err))
     end
@@ -728,7 +733,7 @@ end
 -- File names -------------------------------------------------------------------------
 
 do
-    local Names = require("athenaeum/names")
+    local Names = require("athenaeum/folder/names")
     local function split(name) return table.concat({ Names.split(name) }, "|") end
     eq(split("A - T.epub"), "A - T|epub", "split: epub")
     eq(split("A - T.kepub.epub"), "A - T|kepub.epub", "split: kepub")
@@ -1108,7 +1113,7 @@ end
 -- Timings ------------------------------------------------------------------------------
 
 do
-    local Timing = require("athenaeum/timing")
+    local Timing = require("athenaeum/support/timing")
     Timing.reset()
     check(Timing.text():find("No timings yet", 1, true), "empty timings")
     Timing.record("catalog: load", 120, "2154 books")
@@ -1199,7 +1204,7 @@ do
         { type = "application/epub+zip", href = "/d/1/epub/" } }), "epub", "EPUB preferred")
     eq(Downloads.defaultSuffix(nil), "epub", "no formats: epub")
     do
-        local Http = require("athenaeum/http")
+        local Http = require("athenaeum/catalog/http")
         eq(Http.auth({ username = "ann", password = "p%41ss" }), "Basic " .. require("mime").b64("ann:p%41ss"),
             "password with % sent as typed")
         eq(Http.auth({ username = "" }), nil, "no header without a user name")
@@ -1256,7 +1261,7 @@ end
 -- Badge ----------------------------------------------------------------------------------
 
 do
-    local Badge = require("athenaeum/badge")
+    local Badge = require("athenaeum/zenos/badge")
     -- The library's (set when it's loaded), put back at the end.
     local real_on_device, real_cloud, real_non_cloud = Badge.isOnDevice, Badge.isCloud, Badge.isNonCloud
     Badge.isOnDevice = function(path) return path == "/lib/local.epub" end
@@ -1297,7 +1302,7 @@ end
 -- Guard -------------------------------------------------------------------------------------
 
 do
-    local Guard = require("athenaeum/guard")
+    local Guard = require("athenaeum/support/guard")
     local function reset()
         Guard.failed, Guard.unavailable, Guard.on_failure, Guard.notified = {}, {}, {}, false
     end
@@ -1460,7 +1465,7 @@ do
     Library.server = function() return { url = "http://sync.invalid/opds", username = "u" } end
     eq(Library.sync("quick", true), false, "sync off: no sync started")
     eq(Library.download("x"), false, "sync off: no download started")
-    eq(require("athenaeum/covers").canFetch(), false, "sync off: no cover downloads")
+    eq(require("athenaeum/catalog/covers").canFetch(), false, "sync off: no cover downloads")
     Library.server = real_server_fn
     ffiutil.runInSubProcess = real_sub
     local zen = package.loaded["common/book_sources"]
@@ -1502,9 +1507,9 @@ end
 -- Settings: their own file ----------------------------------------------------------
 
 do
-    local Settings = require("athenaeum/settings")
+    local Settings = require("athenaeum/support/settings")
     local Library = require("athenaeum/library")
-    local Updater = require("athenaeum/updater")
+    local Updater = require("athenaeum/support/updater")
     os.remove(Settings.path())
     os.remove(Settings.sharedPath())
     Settings.reset()
@@ -1714,7 +1719,7 @@ do
     check(Virtual.isVirtual(cloud_path), "cloud entry back before the reload")
     eq(#ticks, 1, "reload still scheduled")
     local sig = Virtual.catalog_sig
-    local ZenSourceDel = require("athenaeum/zenos_source")
+    local ZenSourceDel = require("athenaeum/zenos/zenos_source")
     local was_registered_del = ZenSourceDel.registered
     ZenSourceDel.registered = true
     ZenOS.changes = {}
@@ -1794,8 +1799,8 @@ end
 
 do
     local Library = require("athenaeum/library")
-    local History = require("athenaeum/history")
-    local Guard = require("athenaeum/guard")
+    local History = require("athenaeum/zenos/history")
+    local Guard = require("athenaeum/support/guard")
     local ReadHistory = require("readhistory")
     local UIManager = require("ui/uimanager")
     local FileManager = require("apps/filemanager/filemanager")
@@ -1918,7 +1923,7 @@ do
     local ticks = {}
     UIManager.nextTick = function(_self, fn) table.insert(ticks, fn) end
     -- ZenOS's open views are told the book changed (it's at the same path).
-    local ZenSourceMod = require("athenaeum/zenos_source")
+    local ZenSourceMod = require("athenaeum/zenos/zenos_source")
     local was_registered = ZenSourceMod.registered
     ZenSourceMod.registered = true
     ZenOS.moves, ZenOS.changes, ZenOS.history_changes = {}, {}, {}
@@ -2050,7 +2055,7 @@ end
 
 do
     local Library = require("athenaeum/library")
-    local History = require("athenaeum/history")
+    local History = require("athenaeum/zenos/history")
     local ReadHistory = require("readhistory")
     local folder = TMP .. "/guardhist"
     rmrf(folder); mkdir(folder)
@@ -2138,7 +2143,7 @@ do
     local Library = require("athenaeum/library")
     local ReadHistory = require("readhistory")
     local ReadCollection = require("readcollection")
-    local ZenSourceMod = require("athenaeum/zenos_source")
+    local ZenSourceMod = require("athenaeum/zenos/zenos_source")
     local folder = TMP .. "/movedlib"
     rmrf(folder); mkdir(folder)
     local zen_told, real_changed = {}, ZenSourceMod.changed
@@ -2231,7 +2236,7 @@ end
 
 do
     local Library = require("athenaeum/library")
-    local History = require("athenaeum/history")
+    local History = require("athenaeum/zenos/history")
     local ReadHistory = require("readhistory")
     local UIManager = require("ui/uimanager")
     local folder = TMP .. "/stablelib"
@@ -2368,7 +2373,7 @@ end
 -- Cloud books skip the opened (sidecar) and collection (realpath) checks ----------
 
 do
-    local Guard = require("athenaeum/guard")
+    local Guard = require("athenaeum/support/guard")
     local BookList = require("ui/widget/booklist")
     local ReadCollection = require("readcollection")
     local real_opened, real_in = BookList.hasBookBeenOpened, ReadCollection.isFileInCollections
@@ -2490,8 +2495,8 @@ end
 -- ZenOS book sources -----------------------------------------------------------------------
 
 do
-    local ZenSource = require("athenaeum/zenos_source")
-    local Settings = require("athenaeum/settings")
+    local ZenSource = require("athenaeum/zenos/zenos_source")
+    local Settings = require("athenaeum/support/settings")
     local db = { getGroupedByTags = function() return {} end }
     local orig_tags = db.getGroupedByTags
     package.loaded["common/db_bookinfo"] = db
@@ -2559,7 +2564,7 @@ do
 
         -- The hook failing: only covers turn off, and CoverBrowser still
         -- never gets a cloud book (it would save it as unreadable).
-        local Guard = require("athenaeum/guard")
+        local Guard = require("athenaeum/support/guard")
         local real_can = Virtual.canFetchCovers
         Virtual.canFetchCovers = function() return true end
         local cloud = Virtual.by_path["/lib/Ann, Bo - Cloud One.epub"]
@@ -2587,7 +2592,7 @@ do
     end
 
     -- Cover badges: the icon of the badge the book gets (ZenOS paints it).
-    local Badge = require("athenaeum/badge")
+    local Badge = require("athenaeum/zenos/badge")
     local real_is_cloud = Badge.isCloud
     Badge.isCloud = function(path) return path == "/lib/Ann, Bo - Cloud One.epub" end
     local given = source.badge("/lib/Ann, Bo - Cloud One.epub")
@@ -2724,7 +2729,7 @@ do
         local queued = { id = "b", path = "/lib/B.epub" }
         local reported
         Covers.on_arrived = function(books) reported = books end
-        Covers.job = { pid = 1, fd = 1, books = { done }, started = require("athenaeum/timing").start() }
+        Covers.job = { pid = 1, fd = 1, books = { done }, started = require("athenaeum/support/timing").start() }
         Covers.pending, Covers.pending_count = { b = queued }, 1
         Covers.poll()
         check(reported and #reported == 2 and reported[1] == done and reported[2] == queued,
@@ -2776,7 +2781,7 @@ do
         local reported
         Covers.on_arrived = function(books) reported = books end
         Covers.job = { pid = 1, fd = 1, books = { old_a }, ids = { a = true },
-            started = require("athenaeum/timing").start() }
+            started = require("athenaeum/support/timing").start() }
         Covers.pending, Covers.pending_count = { b = old_b }, 1
         Covers.poll()
         check(new_a.cover_file == "a/a.webp" and old_a.cover_file == "a/a.webp", "result on the reloaded table too")
@@ -2800,7 +2805,7 @@ end
 
 do
     local Library = require("athenaeum/library")
-    local Virtual = require("athenaeum/virtual")
+    local Virtual = require("athenaeum/zenos/virtual")
     local saved = { Library.catalog, Library.matched, Library.by_title, Library.file_info, Library.on_device }
     local A_ID, B_ID, C_ID = "AAAAAAAA-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2",
         "00000000-0000-4000-8000-0000000000c3"
@@ -2825,7 +2830,7 @@ do
     -- Without Concordance: no state.
     package.loaded["concordance/identity"] = nil
     eq(Library.stateText(A_ID), nil, "no Concordance: no state")
-    local ZenSource_history = require("athenaeum/zenos_source").history
+    local ZenSource_history = require("athenaeum/zenos/zenos_source").history
     eq(#ZenSource_history(), 0, "no Concordance: no books waiting for the history")
     local listener
     local states = {}
@@ -2855,8 +2860,8 @@ do
     eq(Library.stateText(A_ID), nil, "nonsense rating: nothing to say")
     states[A_ID] = { status = "reading" }
     eq(Virtual.stateText(A_ID), "Reading", "the details sheet asks the library")
-    local ZenSource = require("athenaeum/zenos_source")
-    local Badge = require("athenaeum/badge")
+    local ZenSource = require("athenaeum/zenos/zenos_source")
+    local Badge = require("athenaeum/zenos/badge")
     local real_by_path = Virtual.by_path
     Virtual.by_path = { ["/lib/cloud-a.epub"] = { id = A_ID } }
     eq(ZenSource.state("/lib/cloud-a.epub").status, "reading", "ZenOS gets the cloud book's state")
@@ -2949,7 +2954,7 @@ do
     check(downloads[2].ext == "epub" and downloads[2].open, "Download & read: the preferred format")
     check(not several[3] or not several[3][1].text:find("Download", 1, true), "no row per format on the sheet")
     local fclosed = 0
-    local frows = Library.formatRows(A_ID, require("athenaeum/downloads").choices(formats),
+    local frows = Library.formatRows(A_ID, require("athenaeum/folder/downloads").choices(formats),
         function() fclosed = fclosed + 1 end)
     local function flabel(i) return (frows[i][1].text:gsub("^[^%w]*%s%s", "")) end
     eq(#frows, 3, "a row per format")

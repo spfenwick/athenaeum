@@ -73,10 +73,10 @@ EXTRA = """
         return { ok = true }
     end
     if kind == "ho_move" then
-        local ZenSource = require("athenaeum/zenos_source")
+        local ZenSource = require("athenaeum/zenos/zenos_source")
         local real = ZenSource.historyChanged
         if not params.notify then ZenSource.historyChanged = function() end end
-        local ok, err = pcall(require("athenaeum/history").moved, { { params.old, params.new } })
+        local ok, err = pcall(require("athenaeum/zenos/history").moved, { { params.old, params.new } })
         ZenSource.historyChanged = real
         sameSecond()
         if not ok then return { ok = false, error = tostring(err) } end

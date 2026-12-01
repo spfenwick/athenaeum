@@ -36,9 +36,9 @@ EXTRA = """
         return { ok = true }
     end
     if kind == "cl_guard_state" then
-        local Guard = package.loaded["athenaeum/guard"]
+        local Guard = package.loaded["athenaeum/support/guard"]
         local Library = package.loaded["athenaeum/library"]
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local texts = {}
         for _i, w in ipairs(UIManager._window_stack) do
             if w.widget and type(w.widget.text) == "string" then table.insert(texts, w.widget.text) end
@@ -50,7 +50,7 @@ EXTRA = """
     if kind == "cl_refresh" then
         -- As after a sync that changed the catalog: ZenOS's cached listing
         -- is dropped and the folder listed again.
-        local Virtual = package.loaded["athenaeum/virtual"]
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
         local FileChooser = require("ui/widget/filechooser")
         local FileManager = require("apps/filemanager/filemanager")
         local fc = FileManager.instance and FileManager.instance.file_chooser

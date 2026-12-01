@@ -10,7 +10,7 @@ common/book_sources.lua, which the plugin requires). ZenOS then shows them:
   in its filemanagerutil.openFile and FileChooser:showFileDialog wrappers,
   and cancels its opening banner when a source opens a book
   cover badges (cloud, on this device, not in the catalog) on every cover
-  ZenOS draws, via badge(): ZenOS paints the icon (athenaeum/badge.lua)
+  ZenOS draws, via badge(): ZenOS paints the icon (athenaeum/zenos/badge.lua)
   covers and metadata everywhere, via bookInfo(), answered inside ZenOS's
   own cover caches (changed(paths) drops their entries when a cover
   arrives, or a book is downloaded or deleted: its path stays the same,
@@ -37,7 +37,7 @@ common/book_sources.lua, which the plugin requires). ZenOS then shows them:
   books read elsewhere that Concordance hasn't put into ReadHistory.hist
   yet (it waits while a menu or a book is open), via history(): Home and
   the book switcher show them meanwhile. Only those: once in the history,
-  Concordance's entries (athenaeum/history.lua keeps cloud ones there)
+  Concordance's entries (athenaeum/zenos/history.lua keeps cloud ones there)
   are what every history view reads, ZenOS's History tab included, and
   ZenOS skips a history() entry for a book already in it. See
   INFORMATION_ARCHITECTURE.md, #4.
@@ -53,7 +53,7 @@ groups too.
 ]]
 
 local logger = require("logger")
-local Guard = require("athenaeum/guard")
+local Guard = require("athenaeum/support/guard")
 
 local ZenSource = {
     registered = false,
@@ -97,7 +97,7 @@ end
 local function historyOpts(item, path)
     if not item._zen_is_history then return nil end
     local history_path = item._zen_history_path or path
-    return { extra_rows = require("athenaeum/history").removeRows(history_path, function()
+    return { extra_rows = require("athenaeum/zenos/history").removeRows(history_path, function()
         ZenSource.historyChanged({ history_path })
     end) }
 end
@@ -151,9 +151,9 @@ local function status(path)
         and { status = state.status, rating = state.rating, finished_at = state.finished_at } or nil
 end
 
--- The cover badge's icon (athenaeum/badge.lua decides which badge a path gets).
+-- The cover badge's icon (athenaeum/zenos/badge.lua decides which badge a path gets).
 local function badge(path)
-    local Badge = require("athenaeum/badge")
+    local Badge = require("athenaeum/zenos/badge")
     local kind = Badge.kind(path)
     return kind and { icon = Badge.icon(kind) } or nil
 end
