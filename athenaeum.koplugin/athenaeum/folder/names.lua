@@ -1,6 +1,6 @@
 --[[
 File names for catalog books: a book's path is where its file is, or
-where its file would be (STABLE_PATHS_PLAN.md).
+where its file would be (docs/STABLE_PATHS_PLAN.md).
 
 Each book has a stem ("Author, Author - Title", with " (2)"... on a clash)
 and a suffix ("epub", "pdf", "kepub.epub"), kept in the catalog (file_stem,

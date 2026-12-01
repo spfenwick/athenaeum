@@ -30,6 +30,11 @@ scripts/test.sh                   # quick tests: syntax, the updater, settings
 tests/athenaeum/run_tests.sh      # the rest (needs a KOReader emulator build)
 ```
 
+End-to-end tests drive the emulator with ZenOS: `tests/athenaeum/e2e_*.py`
+(each says how to run it; `harness.py` is their shared setup). Those that
+need a real catalog take `--catalog`, from `tests/athenaeum/catalog_snapshot.py`.
+Design notes are in [docs/](docs/).
+
 The plugin's modules, in `athenaeum.koplugin/athenaeum/`:
 
 | Folder | What's there |

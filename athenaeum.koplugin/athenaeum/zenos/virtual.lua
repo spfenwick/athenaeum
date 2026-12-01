@@ -6,7 +6,7 @@ covers come from the catalog cache instead of the file.
 A cloud book's path is where its file would be: the file name the catalog
 gave it ("Author - Title.epub", names.lua, Library.nameBooks), which a
 download uses. So downloading or deleting a book changes what's at its
-path, never the path (STABLE_PATHS_PLAN.md). A real file at that name in
+path, never the path (docs/STABLE_PATHS_PLAN.md). A real file at that name in
 the listing (a book the matcher didn't recognise) hides the cloud entry
 until the next load names the book again.
 

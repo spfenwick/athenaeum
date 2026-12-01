@@ -20,8 +20,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import proto_b  # noqa: E402
-import proto_c  # noqa: E402
+import harness  # noqa: E402
 
 EXTRA = """
     if kind == "cl_sabotage_listing" then
@@ -75,21 +74,21 @@ def main() -> int:
     sys.path.insert(0, str(args.zenos / "spec/python"))
     import fixtures as fx  # noqa: E402
     import zen_driver as zd  # noqa: E402
-    proto_b.DRIVER_EXTENSION += proto_c.EXTRA_COMMANDS + EXTRA
+    harness.DRIVER_EXTENSION += harness.EXTRA_COMMANDS + EXTRA
     report: dict = {}
 
     # 1. A hook starts failing at runtime.
-    s = proto_c.Session(args, zd, fx, "guard-runtime")
+    s = harness.Session(args, zd, fx, "guard-runtime")
     try:
-        virtual = s.set_fixture(proto_c.small_catalog(["Cloud Atlas", "Brave Remote World"]))
+        virtual = s.set_fixture(harness.small_catalog(["Cloud Atlas", "Brave Remote World"]))
         s.start()
         s.wait_listing(lambda r: all(p in r["files"] for p in virtual), "cloud books listed")
-        report["before"] = proto_c.summary(s.listing(), virtual, [])
+        report["before"] = harness.summary(s.listing(), virtual, [])
         s.cmd("cl_sabotage_listing")
         report["refresh"] = s.cmd("cl_refresh")
         time.sleep(1)
         listing = s.listing()
-        report["after"] = proto_c.summary(listing, [str(p) for p in s.local], virtual)
+        report["after"] = harness.summary(listing, [str(p) for p in s.local], virtual)
         report["after"]["local_files"] = sum(1 for f in listing.get("files", []) if "/cloud-" not in f)
         report["guard"] = s.cmd("cl_guard_state")
         report["screenshot"] = s.shot("notification")

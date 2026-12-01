@@ -1,6 +1,6 @@
 """ZenOS's "last read" order after the history changes in the middle, end
 to end (the plugins tell ZenOS with BookSources.historyChanged instead of
-re-reading the history; ZENOS_PRS.md #2).
+re-reading the history; Concordance's ZENOS_PRS.md #2).
 
 ZenOS keeps an index of the history's times while the history's length and
 first and last entries stay the same, so an entry retimed or moved in the
@@ -32,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e_stable_paths as sp  # noqa: E402
-import proto_b  # noqa: E402
+import harness  # noqa: E402
 
 EXTRA = """
     -- As if history.lua were saved in the second it was last read (likely
@@ -98,7 +98,7 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(args.zenos / "spec/python"))
     import zen_driver as zd  # noqa: E402
-    proto_b.DRIVER_EXTENSION += sp.EXTRA + EXTRA
+    harness.DRIVER_EXTENSION += sp.EXTRA + EXTRA
 
     tmp = Path(tempfile.mkdtemp(prefix="athenaeum-hist-order-"))
     ko_home, library = tmp / "home", tmp / "library"
@@ -110,10 +110,10 @@ def main() -> int:
     settings = ko_home / "settings"
     (settings / "athenaeum").mkdir(parents=True)
     (settings / "athenaeum" / "settings.lua").write_text(
-        "return " + proto_b.lua({"folder": lib}) + "\n")
-    (settings / "athenaeum" / "shared.lua").write_text("return " + proto_b.lua({
+        "return " + harness.lua({"folder": lib}) + "\n")
+    (settings / "athenaeum" / "shared.lua").write_text("return " + harness.lua({
         "server": {"url": url, "username": "test"}, "quick_sync": "never", "full_sync": "never"}) + "\n")
-    (settings / "opds.lua").write_text("return " + proto_b.lua(
+    (settings / "opds.lua").write_text("return " + harness.lua(
         {"servers": [{"title": "Test", "url": url, "username": "test", "password": "test"}]}) + "\n")
     (settings / "ZenOS").mkdir()
     (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
@@ -134,7 +134,7 @@ def main() -> int:
         state["n"] += 1
         root = tmp / f"rt{state['n']}"
         root.mkdir()
-        runtime = proto_b.stage_runtime(args.koreader, args.zenos,
+        runtime = harness.stage_runtime(args.koreader, args.zenos,
                                         args.zenos / "spec/python/zen_ui_test_driver.koplugin", root)
         state["socket"] = tmp / f"driver{state['n']}.sock"
         state["process"] = zd.launch(runtime, ko_home, state["socket"], library_dir=library,
@@ -172,9 +172,9 @@ def main() -> int:
     ]
 
     def start(label: str) -> None:
-        (ko_home / "history.lua").write_text("return " + proto_b.lua(history) + "\n")
+        (ko_home / "history.lua").write_text("return " + harness.lua(history) + "\n")
         launch()
-        proto_b.wait_for(lambda: (lambda r: r if r.get("loaded") and r["cloud"] else None)(cmd("sp_state")),
+        harness.wait_for(lambda: (lambda r: r if r.get("loaded") and r["cloud"] else None)(cmd("sp_state")),
                          60, "load")
         cmd("activate_navbar_tab", id="books")
         time.sleep(2)
@@ -184,7 +184,7 @@ def main() -> int:
 
     try:
         launch()
-        proto_b.wait_for(lambda: cmd("sp_state").get("loaded") or None, 60, "first load")
+        harness.wait_for(lambda: cmd("sp_state").get("loaded") or None, 60, "first load")
         cmd("sp_seed", books=sp.BOOKS)
         quit_()
 
@@ -212,7 +212,7 @@ def main() -> int:
             for f in ("history.lua",):
                 (ko_home / f).unlink(missing_ok=True)
             settings_file = ko_home / "settings" / "athenaeum" / "settings.lua"
-            settings_file.write_text("return " + proto_b.lua({"folder": lib}) + "\n")
+            settings_file.write_text("return " + harness.lua({"folder": lib}) + "\n")
 
         log = ko_home / "crash.log"
         report["log"] = [line for line in (log.read_text(errors="replace").splitlines() if log.exists() else [])
