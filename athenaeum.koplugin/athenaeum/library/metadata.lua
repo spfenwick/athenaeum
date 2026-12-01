@@ -30,15 +30,6 @@ local catalogIdForFile = Library.catalogIdForFile
 
 local CATALOG_FIELDS = { "title", "authors", "series", "series_index", "keywords" }
 
-local catalog_by_id, catalog_by_id_of
-local function catalogBook(id)
-    if catalog_by_id_of ~= Library.catalog then
-        catalog_by_id, catalog_by_id_of = {}, Library.catalog
-        for _i, b in ipairs(Library.catalog or {}) do catalog_by_id[b.id] = b end
-    end
-    return catalog_by_id[id]
-end
-
 local function joined(list)
     return type(list) == "table" and #list > 0 and table.concat(list, "\n") or nil
 end
@@ -48,7 +39,7 @@ end
 -- only those the catalog has; nil for other files.
 function Library.catalogProps(path)
     local id = type(path) == "string" and catalogIdForFile(path)
-    local book = id and catalogBook(id)
+    local book = id and Library.catalogBook(id)
     if not book then return nil end
     local props = {}
     local function set(key, value)

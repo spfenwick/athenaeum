@@ -7,7 +7,6 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local Badge = require("athenaeum/zenos/badge")
 local Downloads = require("athenaeum/folder/downloads")
 local Guard = require("athenaeum/support/guard")
 local Timing = require("athenaeum/support/timing")
@@ -16,6 +15,16 @@ local Library = require("athenaeum/library")
 local openStore, showCatalog, jobName = Library.openStore, Library.showCatalog, Library.jobName
 
 local FULL_SYNC_MODES = { "daily", "weekly", "never" }
+
+-- The badges' menu items (Library.BADGES): text and help.
+local BADGE_TEXT = {
+    badge_cloud = { _("Mark cloud books"),
+        _("A cloud on the cover of books that are only in your online library.") },
+    badge_local = { _("Mark books on this device"),
+        _("A check mark on the cover of downloaded books that are in your online library.") },
+    badge_noncloud = { _("Mark books not in the catalog"),
+        _("A crossed-out cloud on the cover of books in the library folder that aren't in your online library. Books in other folders aren't checked.") },
+}
 
 local function fullSyncText(mode)
     return ({ daily = _("daily"), weekly = _("weekly"), never = _("never") })[mode]
@@ -276,38 +285,21 @@ function Library.menuEntry(plugin)
                     end,
                     separator = true,
                 },
-                -- Display
-                {
-                    text = _("Mark cloud books"),
-                    help_text = _("A cloud on the cover of books that are only in your online library."),
-                    checked_func = function() return Library.settings().badge_cloud ~= false end,
-                    callback = function()
-                        Library.save("badge_cloud", Library.settings().badge_cloud == false)
-                        Badge.cloud_enabled = Library.settings().badge_cloud ~= false
-                        Library.repaint()
-                    end,
-                },
-                {
-                    text = _("Mark books on this device"),
-                    help_text = _("A check mark on the cover of downloaded books that are in your online library."),
-                    checked_func = function() return Library.settings().badge_local == true end,
-                    callback = function()
-                        Library.save("badge_local", Library.settings().badge_local ~= true)
-                        Badge.local_enabled = Library.settings().badge_local == true
-                        Library.repaint()
-                    end,
-                },
-                {
-                    text = _("Mark books not in the catalog"),
-                    help_text = _("A crossed-out cloud on the cover of books in the library folder that aren't in your online library. Books in other folders aren't checked."),
-                    checked_func = function() return Library.settings().badge_noncloud == true end,
-                    callback = function()
-                        Library.save("badge_noncloud", Library.settings().badge_noncloud ~= true)
-                        Badge.noncloud_enabled = Library.settings().badge_noncloud == true
-                        Library.repaint()
-                    end,
-                },
             }
+            -- Display
+            for _i, badge in ipairs(Library.BADGES) do
+                local text = BADGE_TEXT[badge.key]
+                table.insert(items, {
+                    text = text[1],
+                    help_text = text[2],
+                    checked_func = function() return Library.badgeOn(badge) end,
+                    callback = function()
+                        Library.save(badge.key, not Library.badgeOn(badge))
+                        Library.applyBadges()
+                        Library.repaint()
+                    end,
+                })
+            end
             items[#items].separator = true
             -- Diagnostics
             table.insert(items, {

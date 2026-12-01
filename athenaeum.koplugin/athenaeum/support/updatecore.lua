@@ -6,24 +6,25 @@ each plugin now keeps its own copy, under its own module name (plugins
 share package.loaded, so a common name would let one plugin's copy stand in
 for another's).
 
-Each plugin has a rolling release, named after the plugin (e.g. "statsync"),
+Each plugin has a rolling release, named after the plugin (e.g. "athenaeum"),
 holding plugin.json for its newest version:
 
-    { "version": "X.Y.Z", "file": "statsync.koplugin.zip",
-      "url": "https://…/statsync-vX.Y.Z/statsync.koplugin.zip", "sha256": "…" }
+    { "version": "X.Y.Z", "file": "athenaeum.koplugin.zip",
+      "url": "https://…/vX.Y.Z/athenaeum.koplugin.zip", "sha256": "…" }
 
 The update is unpacked next to the plugin (as <name>.koplugin.new, which
 KOReader doesn't load), checked (checksum, complete, advertised version),
 and swapped in by renaming, so a failed download or unpack leaves the
 installed plugin as it was. It takes effect after a restart.
 
-    local Updater = require("<plugin>_updatecore").new{
-        name = "statsync",                     -- folder <name>.koplugin, rolling release <name>
-        title = _("Statistics sync"),          -- shown to the user
-        settings_key = "statsync_updates",     -- in settings.reader.lua
+    local Updater = require("<plugin>/updatecore").new{
+        name = "athenaeum",                    -- folder <name>.koplugin, rolling release <name>
+        title = _("Athenæum"),                 -- shown to the user
+        repo = "owner/repo",                   -- the GitHub repository with the releases
+        settings_key = "updates",              -- in settings.reader.lua, or:
         settings = nil,                        -- optional: function() -> a LuaSettings
                                                -- to keep it in instead
-        log_prefix = "StatSync:",
+        log_prefix = "Athenaeum:",
         after_check = nil,                     -- optional, see check()
     }
     Updater.check(plugin, interactive)         -- plugin.path, plugin.version (from _meta.lua)
@@ -36,8 +37,6 @@ local _ = require("gettext")
 local T = require("ffi/util").template
 
 local UpdateCore = {}
-
-UpdateCore.REPO = "spfenwick/athenaeum"
 
 -- Versions ------------------------------------------------------------------
 
@@ -268,14 +267,14 @@ end
 
 -- One plugin's updater ------------------------------------------------------
 
---- cfg: name, title, settings_key, log_prefix, and optionally repo,
+--- cfg: name, title, repo, settings_key, log_prefix, and optionally
 -- release_tag (default: name), max_zip_size, after_check.
 function UpdateCore.new(cfg)
     local U = {
         name = assert(cfg.name),
         folder = cfg.name .. ".koplugin",
         title = assert(cfg.title),
-        repo = cfg.repo or UpdateCore.REPO,
+        repo = assert(cfg.repo),
         release_tag = cfg.release_tag or cfg.name, -- rolling release holding plugin.json
         settings_key = assert(cfg.settings_key),
         log_prefix = cfg.log_prefix or (cfg.name .. ":"),

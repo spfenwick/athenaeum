@@ -65,7 +65,7 @@ check(UpdateCore.parseVersion("v1.2.3")[3] == 3 and UpdateCore.parseVersion("1.2
 check(UpdateCore.isNewer("0.10.0", "0.9.9") and not UpdateCore.isNewer("0.1.0", "0.1.0")
     and not UpdateCore.isNewer("junk", "0.1.0"), "isNewer")
 
-local U = UpdateCore.new{ name = "concordance", title = "Concordance", settings_key = "concordance_updates" }
+local U = UpdateCore.new{ name = "concordance", title = "Concordance", repo = "o/r", settings_key = "concordance_updates" }
 check(U.release_tag == "concordance" and U.folder == "concordance.koplugin", "release tag and folder from the name")
 check(U.entryPath("concordance.koplugin/main.lua") == "main.lua", "entry in the plugin folder")
 check(U.entryPath("concordance.koplugin/concordance/store.lua") == "concordance/store.lua", "entry in a subfolder")
@@ -94,7 +94,7 @@ check(U.getMode() == "install" and store.concordance_updates.mode == "install", 
 check(not U.menuItems({ version = "0.1.0" })[1].enabled_func(), "no path (not loaded by KOReader): can't update")
 
 -- Each plugin's updater is separate.
-local K = UpdateCore.new{ name = "knuthplass", title = "K", settings_key = "knuthplass_updates" }
+local K = UpdateCore.new{ name = "knuthplass", title = "K", repo = "o/r", settings_key = "knuthplass_updates" }
 check(K.getMode() == "notify", "another plugin's mode is its own")
 
 -- Scheduled check ----------------------------------------------------------------
@@ -139,7 +139,7 @@ check(#shown == n + 1 and shown[#shown].text:find("after KOReader restarts"), "i
 
 -- Up to date: the plugin's extra check runs and adds to the report.
 local extra = {}
-local E = UpdateCore.new{ name = "knuthplass", title = "K", settings_key = "k2",
+local E = UpdateCore.new{ name = "knuthplass", title = "K", repo = "o/r", settings_key = "k2",
     after_check = function(_, interactive, mode, fetch, report)
         table.insert(extra, { interactive, mode, type(fetch) })
         table.insert(report, "Engine: fine.")
