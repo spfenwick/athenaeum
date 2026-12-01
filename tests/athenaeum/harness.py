@@ -11,6 +11,7 @@ it before staging) and EXTRA_COMMANDS.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import tempfile
@@ -277,8 +278,14 @@ class Session:
     def set_fixture(self, books: list[dict], shared_cover: Path | None = None) -> list[str]:
         return write_fixture(self.fixture, self.library, books, self.covers, shared_cover)
 
-    def start(self, include_plugin: bool = True) -> None:
+    def start(self, include_plugin: bool = True, initialize_settings: bool | None = None,
+              env_overrides: dict | None = None) -> None:
+        """Launches KOReader. initialize_settings: let the driver write its
+        default settings (by default only at the first launch); False keeps
+        those written by write_server_settings."""
         self.launches += 1
+        if initialize_settings is None:
+            initialize_settings = self.launches == 1
         runtime_root = self.tmp / f"rt{self.launches}"
         runtime_root.mkdir()
         self.runtime = stage_runtime(
@@ -287,9 +294,10 @@ class Session:
             include_plugin=include_plugin)
         self.socket = self.tmp / f"driver{self.launches}.sock"
         self.started_at = time.monotonic()
+        extra = {"env_overrides": env_overrides} if env_overrides else {}
         self.process = self.zd.launch(self.runtime, self.ko_home, self.socket,
                                       library_dir=self.library,
-                                      initialize_settings=(self.launches == 1))
+                                      initialize_settings=initialize_settings, **extra)
         self.zd.wait_for_socket(self.socket, timeout=60)
         self.driver = self.zd.ZenDriver(self.socket)
 
@@ -343,6 +351,31 @@ class Session:
             self.zd.stop(self.process)
         if not self.args.keep:
             shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def server_from_env() -> dict:
+    """The real catalog to sync with, from CL_URL, CL_USER and CL_PASS."""
+    return {"title": "My eBooks", "url": os.environ["CL_URL"],
+            "username": os.environ["CL_USER"], "password": os.environ["CL_PASS"]}
+
+
+def write_server_settings(s: Session, server: dict, **shared) -> None:
+    """Settings for a run against a real catalog: the server in KOReader's
+    OPDS catalogs (with its password), the plugin's catalog and folder
+    (settings/athenaeum/: shared.lua and settings.lua, see
+    support/settings.lua), more shared settings (badges...) as keywords,
+    and ZenOS's updater off. Start the session with
+    initialize_settings=False to keep them."""
+    settings = s.ko_home / "settings"
+    (settings / "ZenOS").mkdir(parents=True, exist_ok=True)
+    (settings / "ZenOS" / "config.lua").write_text("return { updater = { update_auto_check = false } }\n")
+    (settings / "opds.lua").write_text("return " + lua({"servers": [server]}) + "\n")
+    (settings / "athenaeum").mkdir(parents=True, exist_ok=True)
+    (settings / "athenaeum" / "settings.lua").write_text(
+        "return " + lua({"folder": str(s.library)}) + "\n")
+    (settings / "athenaeum" / "shared.lua").write_text("return " + lua({
+        "server": {"url": server["url"], "username": server["username"]}, **shared}) + "\n")
+    (s.ko_home / "settings.reader.lua").write_text("return " + lua({"home_dir": str(s.library)}) + "\n")
 
 
 def summary(listing: dict, expected: list[str], unexpected: list[str]) -> dict:
