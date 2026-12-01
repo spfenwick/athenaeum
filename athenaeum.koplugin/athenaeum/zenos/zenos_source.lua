@@ -27,7 +27,7 @@ common/book_sources.lua, which the plugin requires). ZenOS then shows them:
   cached folder listings, via listingKey(): a listing is rebuilt when the
   cloud books in it change, and one saved before the plugin was removed
   isn't reused
-  reading status, rating and the date a book was finished from other
+  reading status, rating, progress and the date a book was finished from other
   devices (from Concordance), via
   status(), for cloud books and for the library's downloaded books not
   opened here: ZenOS shows them as it does a local book's (read-only; ZenOS
@@ -57,7 +57,7 @@ local Guard = require("athenaeum/support/guard")
 
 local ZenSource = {
     registered = false,
-    state = nil,   -- function(path) -> { status, rating, finished_at } or nil
+    state = nil,   -- function(path) -> { status, rating, finished_at, percent_finished } or nil
     history = nil, -- function() -> { { file, time }, … } waiting to go into the history
 }
 
@@ -148,7 +148,8 @@ end
 local function status(path)
     local state = ZenSource.state and ZenSource.state(path)
     return type(state) == "table"
-        and { status = state.status, rating = state.rating, finished_at = state.finished_at } or nil
+        and { status = state.status, rating = state.rating, finished_at = state.finished_at,
+              percent_finished = state.percent_finished } or nil
 end
 
 -- The cover badge's icon (athenaeum/zenos/badge.lua decides which badge a path gets).
