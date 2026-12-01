@@ -506,6 +506,10 @@ do
     eq(Library.stateText(A_ID), "On hold · Last read 5 Oct 2026 on this device", "on hold, on this device")
     states[A_ID] = { status = "reading", last_read = t }
     eq(Library.stateText(A_ID), "Reading · Last read 5 Oct 2026", "device not named")
+    states[A_ID] = { status = "reading", progress = 0.426, last_read = t }
+    eq(Library.stateText(A_ID), "Reading · 42% read · Last read 5 Oct 2026", "progress after the status")
+    states[A_ID] = { status = "complete", progress = 1 }
+    eq(Library.stateText(A_ID), "Finished", "finished: no progress")
     states[A_ID] = { rating = 9 }
     eq(Library.stateText(A_ID), nil, "nonsense rating: nothing to say")
     states[A_ID] = { status = "reading" }
@@ -525,6 +529,12 @@ do
     eq(st.finished_at, 1700000000, "finished: the status's date")
     states[A_ID] = { status = "reading", status_at = 1700000000 }
     eq(ZenSource.state("/lib/a.epub").finished_at, nil, "not finished: no date")
+    states[A_ID] = { status = "reading", progress = 0.42 }
+    eq(ZenSource.state("/lib/a.epub").percent_finished, 0.42, "ZenOS gets the progress")
+    states[A_ID] = { rating = 3, progress = 0.42 }
+    eq(ZenSource.state("/lib/a.epub").percent_finished, nil, "no status: no progress (ZenOS would show it as being read)")
+    states[A_ID] = { status = "reading", progress = 7 }
+    eq(ZenSource.state("/lib/a.epub").percent_finished, nil, "nonsense progress left out")
     states[A_ID] = { status = "complete", rating = 5 }
     Library.copies = { ["/lib/a copy.epub"] = A_ID }
     Library.on_device["/lib/a copy.epub"] = true
