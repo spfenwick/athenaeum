@@ -44,7 +44,8 @@ function Library.redrawStates()
 end
 
 --- A cloud book's state from Concordance: { status, status_at, rating,
--- last_read, last_device }, or nil.
+-- last_read, last_device, progress }, or nil. progress (0 to 1, the latest
+-- reading progress from any device) comes only with a status.
 function Library.bookState(id)
     local Identity = type(id) == "string" and Library.identity()
     if not Identity or type(Identity.bookState) ~= "function" then return nil end
@@ -100,13 +101,20 @@ end
 
 local STATUS_TEXT = { complete = _("Finished"), reading = _("Reading"), abandoned = _("On hold") }
 
---- A line for a cloud book's details sheet: "Finished · ★★★★☆ · Last read
--- 12 Oct 2026 on Kobo Forma", or nil when Concordance knows nothing of it.
+--- A line for a cloud book's details sheet: "Reading · 42% read · ★★★★☆ ·
+-- Last read 12 Oct 2026 on Kobo Forma", or nil when Concordance knows
+-- nothing of it. The progress is left out of a finished book.
 function Library.stateText(id)
     local st = Library.bookState(id)
     if not st then return nil end
     local parts = {}
-    if st.status and STATUS_TEXT[st.status] then parts[#parts + 1] = STATUS_TEXT[st.status] end
+    if st.status and STATUS_TEXT[st.status] then
+        parts[#parts + 1] = STATUS_TEXT[st.status]
+        local p = tonumber(st.progress)
+        if st.status ~= "complete" and p and p >= 0 and p <= 1 then
+            parts[#parts + 1] = T(_("%1% read"), math.floor(100 * p))
+        end
+    end
     local rating = tonumber(st.rating)
     if rating and rating >= 1 and rating <= 5 then
         rating = math.floor(rating)
@@ -153,7 +161,11 @@ function Library.zenosState(path)
     -- A finished book's date counts it in ZenOS's books finished this month
     -- and year (0, not known, is left out by ZenOS).
     local finished_at = st.status == "complete" and tonumber(st.status_at) or nil
-    return { status = st.status, rating = st.rating, finished_at = finished_at }
+    -- The progress bar and "x% Read": only with a status (ZenOS takes a
+    -- percentage without one for a book being read).
+    local progress = st.status and tonumber(st.progress) or nil
+    if progress and (progress < 0 or progress > 1) then progress = nil end
+    return { status = st.status, rating = st.rating, finished_at = finished_at, percent_finished = progress }
 end
 
 --- For ZenOS (ZenSource.history): books read elsewhere that Concordance
