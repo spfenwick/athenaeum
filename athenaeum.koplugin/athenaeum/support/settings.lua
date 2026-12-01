@@ -12,15 +12,10 @@ catalog databases and covers), not in KOReader's settings.reader.lua:
 - settings.lua: this device's own: the library folder (paths differ
   between devices), and "updates", the updater's state (updater.lua),
   which changes at each check.
-
-Up to 0.8.1 everything was in settings.lua. The shared keys found there are
-moved to shared.lua when it doesn't have them yet (so a shared.lua pulled
-from another device wins), and removed from settings.lua.
 ]]
 
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
-local logger = require("logger")
 local util = require("util")
 
 local Settings = {}
@@ -30,7 +25,7 @@ Settings.UPDATES_KEY = "updates"
 --- The keys kept in shared.lua. Everything else is this device's own.
 Settings.SHARED = {
     server = true, badge_cloud = true, badge_local = true, badge_noncloud = true,
-    quick_sync = true, full_sync = true, auto_sync = true,
+    quick_sync = true, full_sync = true,
 }
 
 local store, shared, merged
@@ -47,30 +42,11 @@ function Settings.sharedPath()
     return dir() .. "/shared.lua"
 end
 
--- Shared keys in settings.lua (from 0.8.1 or earlier) go to shared.lua,
--- unless it already has them.
-local function split(s, sh)
-    local found = false
-    for k in pairs(Settings.SHARED) do
-        if s.data[k] ~= nil then
-            if sh.data[k] == nil then sh.data[k] = s.data[k] end
-            s.data[k] = nil
-            found = true
-        end
-    end
-    if found then
-        sh:flush()
-        s:flush()
-        logger.info("Athenaeum: shared settings moved to", Settings.sharedPath())
-    end
-end
-
 local function open()
     if store then return end
     util.makePath(dir())
     store = LuaSettings:open(Settings.path())
     shared = LuaSettings:open(Settings.sharedPath())
-    split(store, shared)
 end
 
 --- This device's settings file (a LuaSettings), opened once. The updater

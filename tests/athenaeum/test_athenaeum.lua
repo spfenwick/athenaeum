@@ -603,131 +603,60 @@ do
     store:close()
 end
 
--- Store: upgrade from the phase 1 schema ---------------------------------------------------
+-- Store: an older schema is rebuilt (it's a cache) ---------------------------------------
 
 do
     local SQ3 = require("lua-ljsqlite3/init")
-    local path = TMP .. "/db/v1.sqlite3"
+    local path = TMP .. "/db/v8.sqlite3"
     os.remove(path)
     local conn = SQ3.open(path)
-    conn:exec([[CREATE TABLE books (uuid TEXT PRIMARY KEY, calibre_id INTEGER, title TEXT,
-        authors TEXT, tags TEXT, language TEXT, publisher TEXT, published INTEGER, added INTEGER,
-        pages INTEGER, summary TEXT, formats TEXT, cover TEXT, size INTEGER, series TEXT,
-        series_index REAL, seen INTEGER, series_seen INTEGER);
+    conn:exec([[CREATE TABLE books (uuid TEXT PRIMARY KEY, title TEXT);
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-        CREATE TABLE local_files (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, uuids TEXT,
-            title TEXT, authors TEXT);
-        INSERT INTO books (uuid, title, cover, added) VALUES ('old-1', 'Kept', '/opds/cover/1', 5);
+        INSERT INTO books (uuid, title) VALUES ('old-1', 'Old');
         INSERT INTO meta VALUES ('last_full_sync', '123');
-        PRAGMA user_version=1;]])
+        PRAGMA user_version=8;]])
     conn:close()
     local store = Store.open(path, false)
-    eq(store:count(), 1, "upgrade keeps books")
-    eq(store:getMeta("last_full_sync"), "123", "upgrade keeps sync state")
-    store:setCover("old-1", "old-1.webp", 300, 450)
-    local listing = store:listing()
-    eq(listing[1].cover_file, "old-1.webp", "cover columns added")
+    eq(store:count(), 0, "old schema: books dropped")
+    eq(store:getMeta("last_full_sync"), nil, "old schema: sync state dropped (a full sync is due)")
+    store:upsertBooks({ { uuid = "new-1", title = "New" } }, 1)
+    eq(store:listing()[1].file_stem, nil, "rebuilt with the current columns")
     store:close()
+end
 
-    -- 2 -> 3 forgets cover failures (version 2 also recorded network errors).
-    local conn2 = SQ3.open(path)
-    conn2:exec("UPDATE books SET cover_file = NULL, cover_failed = 99; PRAGMA user_version=2;")
-    conn2:close()
-    local store3 = Store.open(path, false)
-    eq(store3:listing()[1].cover_failed, nil, "old failure marks cleared")
-    eq(store3:count(), 1, "books kept")
-    store3:close()
+-- Store: match keys, cover versions, MD5s and file names ---------------------------------
 
-    -- 3 -> 4 reads every file again (UUIDs written "uuid:..." were missed).
-    local conn3 = SQ3.open(path)
-    conn3:exec([[INSERT INTO local_files (path, mtime, size, uuids) VALUES ('/x.epub', 1, 2, NULL);
-        PRAGMA user_version=3;]])
-    conn3:close()
-    local store4 = Store.open(path, false)
-    eq(next(store4:localFiles()), nil, "scanned files forgotten")
-    eq(store4:count(), 1, "books kept")
-    store4:close()
-
-    -- 4 -> 5 adds match keys, filled by fillMatchKeys().
-    local conn4 = SQ3.open(path)
-    conn4:exec([[CREATE TABLE b2 AS SELECT uuid, calibre_id, title, authors, tags, language, publisher,
-            published, added, pages, summary, formats, cover, size, series, series_index, seen,
-            series_seen, cover_file, cover_w, cover_h, cover_failed FROM books;
-        DROP TABLE books; ALTER TABLE b2 RENAME TO books;
-        UPDATE books SET title = 'The  Kept!', authors = 'Ann  Author' || char(10) || 'Bob';
-        PRAGMA user_version=4;]])
-    conn4:close()
-    local store5 = Store.open(path, false)
-    eq(store5:listing()[1].match_title, nil, "match key empty before filling")
-    eq(store5:fillMatchKeys(), 1, "match keys filled")
-    eq(store5:fillMatchKeys(), 0, "match keys filled once")
-    local row = store5:listing()[1]
+do
+    local path = TMP .. "/db/columns.sqlite3"
+    os.remove(path)
+    local store = Store.open(path, false)
+    store:upsertBooks({ { uuid = "old-1", title = "The  Kept!", authors = { "Ann  Author", "Bob" },
+        cover = "/opds/cover/1", formats = { { type = "application/pdf", size = 5, href = "/d/1/pdf/" } } } }, 1)
+    local row = store:listing()[1]
     eq(row.match_title, "the kept", "match title normalised")
     eq(row.match_author, "ann author", "match author normalised")
     eq(#row.authors, 2, "authors split when used")
     eq(row.authors[2], "Bob", "second author")
     eq(#row.tags, 0, "no tags: empty list")
-    store5:close()
 
-    -- 5 -> 6 adds cover_stale, keeping downloaded covers.
-    local conn5 = SQ3.open(path)
-    conn5:exec([[CREATE TABLE b2 AS SELECT uuid, calibre_id, title, authors, tags, language, publisher,
-            published, added, pages, summary, formats, cover, size, series, series_index, seen,
-            series_seen, cover_file, cover_w, cover_h, cover_failed, match_title, match_author FROM books;
-        DROP TABLE books; ALTER TABLE b2 RENAME TO books;
-        UPDATE books SET cover_file = 'ol/old-1.webp';
-        PRAGMA user_version=5;]])
-    conn5:close()
-    local store6 = Store.open(path, false)
-    eq(store6:count(), 1, "5 -> 6 keeps books")
-    eq(store6:listing()[1].cover_file, "ol/old-1.webp", "5 -> 6 keeps covers")
-    eq(store6:markCoversStale(), 1, "cover_stale column added")
-    store6:setCover("old-1", "ol/old-1.webp", 1, 1, { etag = '"e"', checked = 0 })
-    store6:markCoversStale({ "old-1" })
-    eq(store6:missingCovers(nil, 0)[1].etag, '"e"', "6 -> 7: ETag columns added")
-    store6:setLocalFile("/k.epub", { mtime = 1, size = 2, uuids = { "u" } })
-    store6:close()
+    store:setCover("old-1", "ol/old-1.webp", 1, 1, { etag = '"e"', checked = 0 })
+    eq(store:markCoversStale({ "old-1" }), 1, "downloaded cover marked stale")
+    eq(store:missingCovers(nil, 0)[1].etag, '"e"', "a stale cover is asked for with its ETag")
 
-    -- 7 -> 8 adds local files' MD5; files without one are read again.
-    local conn7 = SQ3.open(path)
-    conn7:exec([[CREATE TABLE lf2 AS SELECT path, mtime, size, uuids, title, authors FROM local_files;
-        DROP TABLE local_files; ALTER TABLE lf2 RENAME TO local_files; PRAGMA user_version=7;]])
-    conn7:close()
-    local store8 = Store.open(path, false)
-    local kept = store8:localFiles()["/k.epub"]
-    eq(kept and kept.md5, nil, "7 -> 8: files kept, no MD5 yet")
-    store8:setLocalFile("/k.epub", { mtime = 1, size = 2, uuids = { "u" }, md5 = "abc" })
-    eq(store8:localFiles()["/k.epub"].md5, "abc", "7 -> 8: MD5 column added")
-    eq(store8:count(), 1, "7 -> 8 keeps books")
-    store8:close()
+    store:setLocalFile("/k.epub", { mtime = 1, size = 2, uuids = { "u" }, md5 = "abc" })
+    eq(store:localFiles()["/k.epub"].md5, "abc", "local file's MD5 stored")
 
-    -- 8 -> 9 adds books' file names, given by the next load.
-    local conn8 = SQ3.open(path)
-    conn8:exec([[DROP TABLE books;
-        CREATE TABLE books (uuid TEXT PRIMARY KEY, calibre_id INTEGER, title TEXT, authors TEXT,
-            tags TEXT, language TEXT, publisher TEXT, published INTEGER, added INTEGER, pages INTEGER,
-            summary TEXT, formats TEXT, cover TEXT, size INTEGER, series TEXT, series_index REAL,
-            seen INTEGER, series_seen INTEGER, cover_file TEXT, cover_w INTEGER, cover_h INTEGER,
-            cover_failed INTEGER, match_title TEXT, match_author TEXT, cover_stale INTEGER,
-            cover_etag TEXT, cover_modified TEXT, cover_checked INTEGER);
-        INSERT INTO books (uuid, title) VALUES ('old-1', 'Kept');
-        UPDATE books SET formats = 'application/pdf' || char(9) || '5' || char(9) || '/d/1/pdf/';
-        PRAGMA user_version=8;]])
-    conn8:close()
-    local store9 = Store.open(path, false)
-    eq(store9:count(), 1, "8 -> 9 keeps books")
-    eq(store9:listing()[1].file_stem, nil, "8 -> 9: no file name yet")
-    local unnamed = store9:unnamedFormats()
+    local unnamed = store:unnamedFormats()
     eq(unnamed["old-1"] and unnamed["old-1"][1].type, "application/pdf", "unnamed books with their formats")
-    store9:setFileNames({ { id = "old-1", stem = "A - Kept", ext = "pdf" } })
-    local named = store9:listing()[1]
+    store:setFileNames({ { id = "old-1", stem = "A - Kept", ext = "pdf" } })
+    local named = store:listing()[1]
     eq(named.file_stem, "A - Kept", "file stem stored")
     eq(named.file_ext, "pdf", "file suffix stored")
-    eq(next(store9:unnamedFormats()), nil, "no unnamed books left")
+    eq(next(store:unnamedFormats()), nil, "no unnamed books left")
     -- A new title from the catalog keeps the name.
-    store9:upsertBooks({ { uuid = "old-1", title = "Renamed", authors = { "A" } } }, 2)
-    eq(store9:listing()[1].file_stem, "A - Kept", "title change keeps the file name")
-    store9:close()
+    store:upsertBooks({ { uuid = "old-1", title = "Renamed", authors = { "A" } } }, 2)
+    eq(store:listing()[1].file_stem, "A - Kept", "title change keeps the file name")
+    store:close()
 end
 
 -- File names -------------------------------------------------------------------------
@@ -1011,17 +940,6 @@ do
     eq(Covers.cleanup(store, dir), 2, "unused cover files removed")
     check(lfs.attributes(dir .. "/" .. res.file) == nil, "removed book's cover deleted")
 
-    -- Covers saved before subfolders are moved into them.
-    local flat = books[4].uuid .. ".png"
-    local nested = Covers.fileFor(books[4].uuid, "png")
-    os.rename(dir .. "/" .. nested, dir .. "/" .. flat)
-    store:moveCoverFile(nested, flat)
-    local removed, moved = Covers.cleanup(store, dir)
-    eq(removed, 0, "nothing removed when moving")
-    eq(moved, 1, "flat cover moved")
-    check(lfs.attributes(dir .. "/" .. nested, "mode") == "file", "cover now in its subfolder")
-    check(lfs.attributes(dir .. "/" .. flat) == nil, "flat file gone")
-    eq(store:coverFiles()[nested], true, "store points at the moved file")
     eq(Covers.fileFor("..x", "png"), "_/..x.png", "odd ids go in a catch-all subfolder")
     store:close()
 
@@ -1541,13 +1459,11 @@ do
     UIManager.nextTick = function(_self, fn) fn() end
     Library.save("folder", folder)
     eq(Library.quickSyncOn(), true, "quick syncs on by default")
-    Library.save("auto_sync", false)
-    eq(Library.quickSyncOn(), false, "old automatic sync off: no quick syncs")
-    eq(Library.fullSyncMode(), "never", "old automatic sync off: no full syncs")
+    eq(Library.fullSyncMode(), "weekly", "full syncs weekly by default")
+    Library.setQuickSync(false)
     Library.setQuickSync(true)
-    eq(Library.quickSyncOn(), true, "quick syncs turned on over the old switch")
-    eq(Library.settings().quick_sync, nil, "on: nothing saved (older versions: hourly)")
-    eq(Library.fullSyncMode(), "never", "full syncs left as they were")
+    eq(Library.quickSyncOn(), true, "quick syncs turned on again")
+    eq(Library.settings().quick_sync, nil, "on: nothing saved")
     Library.save("quick_sync", "3h")
     eq(Library.quickSyncOn(), true, "an older version's interval: on")
     Library.save("full_sync", "bogus")
@@ -1662,8 +1578,7 @@ do
     end
 
     Library.save("quick_sync", "never")
-    Library.save("auto_sync", false)
-    Library.save("full_sync", nil)
+    Library.save("full_sync", "never")
     local store = Store.open(Library.dbPath(server), false)
     store:upsertBooks({
         { uuid = "del-1", title = "Kept Book", authors = { "Ann Author" } },
