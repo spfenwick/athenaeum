@@ -134,12 +134,24 @@ end
 
 -- Installing ----------------------------------------------------------------
 
+--- Writes a file whole: into path .. ".tmp", then renamed over path, so
+-- path is never left half-written. Returns true, or nil and an error (with
+-- the temporary file removed).
 local function writeFile(path, data)
-    local file, err = io.open(path, "wb")
-    if not file then return nil, err end
-    local ok, write_err = file:write(data)
-    file:close()
-    if not ok then return nil, write_err end
+    local tmp = path .. ".tmp"
+    local f, err = io.open(tmp, "wb")
+    if not f then return nil, err end
+    local wok, werr = f:write(data)
+    local cok, cerr = f:close()
+    if not wok or not cok then
+        os.remove(tmp)
+        return nil, werr or cerr
+    end
+    local rok, rerr = os.rename(tmp, path)
+    if not rok then
+        os.remove(tmp)
+        return nil, rerr
+    end
     return true
 end
 
@@ -154,7 +166,7 @@ local function removeTree(path)
 end
 
 --- A zip entry's path inside the plugin folder `folder` (e.g.
--- "statsync.koplugin"), or nil if it's outside it or unsafe.
+-- "athenaeum.koplugin"), or nil if it's outside it or unsafe.
 function UpdateCore.entryPath(path, folder)
     local top, rel = path:match("^([^/]+)/(.*)$")
     if not top or top ~= folder or rel == "" then return nil end
