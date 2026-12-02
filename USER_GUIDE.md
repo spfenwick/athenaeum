@@ -20,7 +20,7 @@ Downloaded books show the catalog's current title, authors, series and tags, so 
 
 ## Same settings on every device
 
-Athenæum keeps the settings that can be the same everywhere in `settings/athenaeum/shared.lua`: the catalog, badges, ZenOS tabs, showing cloud books and the sync schedule. The library folder and the updater stay in `settings/athenaeum/settings.lua`, one per device. To share them with Concordance's settings sync, add this line to `settings/concordance/sync.txt`:
+Athenæum keeps the settings that can be the same everywhere in `settings/athenaeum/shared.lua`: the catalog, badges and the sync schedule. The library folder and the updater stay in `settings/athenaeum/settings.lua`, one per device. To share them with Concordance's settings sync, add this line to `settings/concordance/sync.txt`:
 
 ```
 /settings/athenaeum/shared.lua
