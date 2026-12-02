@@ -17,13 +17,14 @@ local openStore, showCatalog, jobName = Library.openStore, Library.showCatalog, 
 
 local FULL_SYNC_MODES = { "daily", "weekly", "never" }
 
--- The badges' menu items (Library.BADGES): text and help.
+-- The badges' menu items (Library.BADGES), under "Show on covers": text
+-- and help.
 local BADGE_TEXT = {
-    badge_cloud = { _("Mark cloud books"),
+    badge_cloud = { _("Cloud books"),
         _("A cloud on the cover of books that are only in your online library.") },
-    badge_local = { _("Mark books on this device"),
+    badge_local = { _("Books on this device"),
         _("A check mark on the cover of downloaded books that are in your online library.") },
-    badge_noncloud = { _("Mark books not in the catalog"),
+    badge_noncloud = { _("Books not in the catalog"),
         _("A crossed-out cloud on the cover of books in the library folder that aren't in your online library. Books in other folders aren't checked.") },
 }
 
@@ -198,26 +199,113 @@ function Library.menuItems(plugin)
     return Guard.wrapCallbacks({ Library.menuEntry(plugin) })[1]
 end
 
-function Library.menuEntry(plugin)
+--- The Status row's text: when the catalog was last synced, or what's
+-- wrong. Reads the catalog database (a quick lookup).
+function Library.statusSummary()
+    local server = Library.server()
+    if not server then
+        if Library.settings().server then return _("Status: catalog not found") end
+        return _("Status: no catalog chosen")
+    end
+    if Library.job then return _("Status: syncing…") end
+    local r = Library.last_result
+    if r and r.error then return _("Status: sync failed") end
+    local store = openStore(server)
+    local last = store:getMeta("last_sync")
+    store:close()
+    if not last then return _("Status: not synced yet") end
+    return T(_("Status: synced %1"), ago(last))
+end
+
+--- The Status page, with the syncs that can be run by hand.
+function Library.showStatus()
+    local TextViewer = require("ui/widget/textviewer")
+    local viewer
+    local has_server = Library.server() ~= nil
+    local function run(mode)
+        return Guard.task("jobs", function()
+            UIManager:close(viewer)
+            Library.sync(mode)
+        end)
+    end
+    viewer = TextViewer:new{
+        title = _("Athenæum status"),
+        text = Library.statusText(),
+        justified = false,
+        buttons_table = {{
+            { text = _("Sync now"), enabled = has_server, callback = run("quick") },
+            { text = _("Full sync"), enabled = has_server, callback = run("full") },
+            { text = _("Close"), callback = function() UIManager:close(viewer) end },
+        }},
+    }
+    UIManager:show(viewer)
+end
+
+--- The catalog row's submenu: the OPDS catalogs to choose from, then the
+-- library folder.
+function Library.catalogMenu()
+    local items = Library.serverMenu()
+    items[#items].separator = true
+    table.insert(items, {
+        text_func = function() return T(_("Folder: %1"), Library.folder() or "?") end,
+        help_text = _("Where cloud books are listed and downloaded to. Books already in this folder (not its subfolders) are recognised as catalog books, so they aren't listed twice."),
+        keep_menu_open = true,
+        callback = function(touchmenu_instance)
+            local PathChooser = require("ui/widget/pathchooser")
+            UIManager:show(PathChooser:new{
+                select_directory = true,
+                select_file = false,
+                path = Library.folder() or "/",
+                onConfirm = function(path)
+                    local old = Library.folder()
+                    showCatalog(old, {})
+                    Library.save("folder", path)
+                    Library.load()
+                    Library.sync("scan", true)
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            })
+        end,
+    })
+    return items
+end
+
+--- More: what's rarely needed. The syncs' schedule, the covers, timings.
+local function moreMenu()
+    local has_server = function() return Library.server() ~= nil end
+    local modes = {}
+    for _i, mode in ipairs(FULL_SYNC_MODES) do
+        table.insert(modes, {
+            text = fullSyncText(mode),
+            checked_func = function() return Library.fullSyncMode() == mode end,
+            radio = true,
+            callback = function() Library.save("full_sync", mode) end,
+        })
+    end
     return {
-        text = _("Athenæum"),
-        sorting_hint = "tools",
-        sub_item_table_func = function()
-            local has_server = function() return Library.server() ~= nil end
-            local items = {
-                -- Syncing
+        {
+            text = _("Sync"),
+            help_text = _("When Athenæum syncs with the catalog on its own."),
+            sub_item_table = {
                 {
-                    text = _("Quick sync now"),
-                    help_text = _("Adds books new to the catalog since the last quick sync. Runs a full sync instead if the number of books changed or a scheduled full sync is due."),
-                    enabled_func = has_server,
-                    callback = function() Library.sync("quick") end,
+                    text = _("Check for new books automatically"),
+                    help_text = _("Looks for new books when the file browser opens, on wake-up and when Wi-Fi connects (Wi-Fi isn't turned on for it)."),
+                    checked_func = function() return Library.quickSyncOn() end,
+                    callback = function() Library.setQuickSync(not Library.quickSyncOn()) end,
                 },
                 {
-                    text = _("Full sync now"),
-                    help_text = _("Reads the whole catalog again: picks up edited and removed books and series. A book whose file changed on the server (as a new cover does) gets its cover downloaded again."),
-                    enabled_func = has_server,
-                    callback = function() Library.sync("full") end,
+                    text_func = function()
+                        return T(_("Full sync: %1"), fullSyncText(Library.fullSyncMode()))
+                    end,
+                    help_text = _("How often a full sync rereads the whole catalog, picking up books edited on the server (titles, series, covers). A quick sync that finds the number of books changed runs a full sync anyway."),
+                    sub_item_table = modes,
                 },
+            },
+        },
+        {
+            text = _("Covers"),
+            help_text = _("Covers download as you browse, and some after each sync. These fetch them all at once."),
+            sub_item_table = {
                 {
                     text = _("Download missing covers"),
                     help_text = _("Downloads every cover not on this device yet, in the background, including covers found changed on the server. Covers are otherwise downloaded as you browse, and some after each quick or full sync."),
@@ -230,120 +318,93 @@ function Library.menuEntry(plugin)
                     enabled_func = has_server,
                     callback = function() Library.refreshCovers() end,
                 },
+            },
+        },
+        {
+            text = _("Timings"),
+            help_text = _("How long each step took on this device, for tracking down slowness."),
+            sub_item_table = {
                 {
-                    text = _("Quick sync automatically"),
-                    help_text = _("Looks for new books when the file browser opens, on wake-up and when Wi-Fi connects (Wi-Fi isn't turned on for it)."),
-                    checked_func = function() return Library.quickSyncOn() end,
-                    callback = function() Library.setQuickSync(not Library.quickSyncOn()) end,
+                    text = _("Show timings"),
+                    keep_menu_open = true,
+                    callback = function()
+                        local TextViewer = require("ui/widget/textviewer")
+                        UIManager:show(TextViewer:new{
+                            title = _("Athenæum timings"),
+                            text = Timing.text(),
+                            monospace_font = false,
+                        })
+                    end,
                 },
                 {
-                    text_func = function()
-                        return T(_("Full sync: %1"), fullSyncText(Library.fullSyncMode()))
-                    end,
-                    help_text = _("How often a full sync rereads the whole catalog, picking up books edited on the server (titles, series, covers). A quick sync that finds the number of books changed runs a full sync anyway."),
-                    sub_item_table_func = function()
-                        local modes = {}
-                        for _i, mode in ipairs(FULL_SYNC_MODES) do
-                            table.insert(modes, {
-                                text = fullSyncText(mode),
-                                checked_func = function() return Library.fullSyncMode() == mode end,
-                                radio = true,
-                                callback = function() Library.save("full_sync", mode) end,
-                            })
-                        end
-                        return modes
-                    end,
-                    separator = true,
+                    text = _("Reset timings"),
+                    keep_menu_open = true,
+                    callback = function() Timing.reset() end,
                 },
-                -- Setup
+            },
+        },
+    }
+end
+
+--- Tools → Athenæum: where the library is, how its books are shown, how
+-- it's doing (and Sync now, on the Status page), then the rest. Syncs run
+-- on their own, so running one is on the Status page, not here.
+function Library.menuEntry(plugin)
+    return {
+        text = _("Athenæum"),
+        sorting_hint = "tools",
+        sub_item_table_func = function()
+            local items = {
                 {
                     text_func = function()
                         local s = Library.server()
-                        return T(_("Catalog: %1"), s and (s.title or s.url) or _("none"))
+                        if s then return T(_("Catalog: %1"), s.title or s.url) end
+                        local chosen = Library.settings().server
+                        if chosen then
+                            return T(_("Catalog: %1 (not in OPDS catalogs)"), chosen.title or chosen.url or "?")
+                        end
+                        return _("Catalog: none")
                     end,
-                    help_text = _("Your library's catalog, from those added in KOReader's OPDS catalog plugin. Choosing one runs a full sync."),
-                    sub_item_table_func = Library.serverMenu,
+                    help_text = _("Your library's catalog, from those added in KOReader's OPDS catalog plugin, and the folder its books are listed and downloaded in. Choosing a catalog runs a full sync."),
+                    sub_item_table_func = Library.catalogMenu,
+                    separator = true,
                 },
                 {
-                    text_func = function() return T(_("Folder: %1"), Library.folder() or "?") end,
-                    help_text = _("Where cloud books are listed and downloaded to. Books already in this folder (not its subfolders) are recognised as catalog books, so they aren't listed twice."),
-                    keep_menu_open = true,
-                    callback = function(touchmenu_instance)
-                        local PathChooser = require("ui/widget/pathchooser")
-                        UIManager:show(PathChooser:new{
-                            select_directory = true,
-                            select_file = false,
-                            path = Library.folder() or "/",
-                            onConfirm = function(path)
-                                local old = Library.folder()
-                                showCatalog(old, {})
-                                Library.save("folder", path)
-                                Library.load()
-                                Library.sync("scan", true)
-                                if touchmenu_instance then touchmenu_instance:updateItems() end
-                            end,
-                        })
+                    text = _("Show on covers"),
+                    help_text = _("Badges on the covers in the library folder, showing where each book is."),
+                    sub_item_table_func = function()
+                        local badges = {}
+                        for _i, badge in ipairs(Library.BADGES) do
+                            local text = BADGE_TEXT[badge.key]
+                            table.insert(badges, {
+                                text = text[1],
+                                help_text = text[2],
+                                checked_func = function() return Library.badgeOn(badge) end,
+                                callback = function()
+                                    Library.save(badge.key, not Library.badgeOn(badge))
+                                    Library.applyBadges()
+                                    Library.repaint()
+                                end,
+                            })
+                        end
+                        return badges
                     end,
                     separator = true,
                 },
-            }
-            -- Display
-            for _i, badge in ipairs(Library.BADGES) do
-                local text = BADGE_TEXT[badge.key]
-                table.insert(items, {
-                    text = text[1],
-                    help_text = text[2],
-                    checked_func = function() return Library.badgeOn(badge) end,
-                    callback = function()
-                        Library.save(badge.key, not Library.badgeOn(badge))
-                        Library.applyBadges()
-                        Library.repaint()
-                    end,
-                })
-            end
-            items[#items].separator = true
-            -- Diagnostics
-            table.insert(items, {
-                text = _("Status"),
-                help_text = _("Catalog, folder, book and cover counts, last quick and full syncs, and any problems."),
-                keep_menu_open = true,
-                callback = function()
-                    UIManager:show(require("ui/widget/textviewer"):new{
-                        title = _("Athenæum status"),
-                        text = Library.statusText(),
-                        justified = false,
-                    })
-                end,
-            })
-            table.insert(items, {
-                text = _("Timings"),
-                help_text = _("How long each step took on this device, for tracking down slowness."),
-                sub_item_table = {
-                    {
-                        text = _("Show timings"),
-                        keep_menu_open = true,
-                        callback = function()
-                            local TextViewer = require("ui/widget/textviewer")
-                            UIManager:show(TextViewer:new{
-                                title = _("Athenæum timings"),
-                                text = Timing.text(),
-                                monospace_font = false,
-                            })
-                        end,
-                    },
-                    {
-                        text = _("Reset timings"),
-                        keep_menu_open = true,
-                        callback = function() Timing.reset() end,
-                    },
+                {
+                    text_func = Library.statusSummary,
+                    help_text = _("Catalog, folder, book and cover counts, last quick and full syncs, and any problems. Sync now and Full sync are there, for when you don't want to wait for the automatic syncs."),
+                    keep_menu_open = true,
+                    callback = Library.showStatus,
+                    separator = true,
                 },
-            })
-            if plugin then
-                items[#items].separator = true
-                for _i, item in ipairs(require("athenaeum/support/updater").menuItems(plugin)) do
-                    table.insert(items, item)
-                end
-            end
+                {
+                    text = _("More"),
+                    help_text = _("When Athenæum syncs, covers and timings."),
+                    sub_item_table = moreMenu(),
+                },
+            }
+            if plugin then table.insert(items, require("athenaeum/support/updater").menuEntry(plugin)) end
             return items
         end,
     }

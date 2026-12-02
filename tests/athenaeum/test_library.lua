@@ -740,27 +740,65 @@ end
 
 do
     local Library = require("athenaeum/library")
+    local UIManager = require("ui/uimanager")
     local function labels(items)
         local out = {}
         for _i, item in ipairs(items) do
             local text = item.text or (item.text_func and item.text_func()) or "?"
             table.insert(out, (text:gsub(":.*$", "")))
-            check(item.help_text ~= nil or text:find("^Check for updates") or text:find("^Automatic updates"),
+            check(item.help_text ~= nil or text:find("^Check for updates") or text:find("^Automatic updates")
+                or text:find("^Show timings") or text:find("^Reset timings"),
                 "menu entry explained: " .. text)
         end
         return table.concat(out, " | ")
     end
-    local items = Library.menuEntry(nil).sub_item_table_func()
-    eq(labels(items),
-        "Quick sync now | Full sync now | Download missing covers | Refresh all covers | Quick sync automatically | Full sync | Catalog | Folder"
-        .. " | Mark cloud books | Mark books on this device | Mark books not in the catalog"
-        .. " | Status | Timings",
-        "menu")
-    for _i, item in ipairs(items) do
-        if item.text == "Mark books not in the catalog" then
-            check(item.separator, "display group ends after the badges")
-        end
+    local function sub(item)
+        return item.sub_item_table or item.sub_item_table_func()
     end
+    local plugin = { version = "9.9.9", path = "/plugins/athenaeum.koplugin" }
+    local items = Library.menuEntry(plugin).sub_item_table_func()
+    eq(labels(items), "Catalog | Show on covers | Status | More | Updates (9.9.9)", "menu")
+    check(items[1].separator and items[2].separator and items[3].separator, "catalog, display and status apart")
+    local catalog = sub(items[1])
+    eq((catalog[#catalog].text_func():gsub(":.*$", "")), "Folder", "the folder under the catalog")
+    eq(labels(sub(items[2])), "Cloud books | Books on this device | Books not in the catalog", "the badges")
+    local more = sub(items[4])
+    eq(labels(more), "Sync | Covers | Timings", "More")
+    eq(labels(sub(more[1])), "Check for new books automatically | Full sync", "More › Sync")
+    eq(labels(sub(more[2])), "Download missing covers | Refresh all covers", "More › Covers")
+    labels(sub(more[3]))
+    eq(labels(sub(items[5])), "Check for updates (9.9.9) | Automatic updates", "Updates")
+
+    -- Status: what the row says, and the page's sync buttons.
+    local real_server, real_sync, real_show, real_close = Library.server, Library.sync, UIManager.show, UIManager.close
+    local saved_choice = Library.settings().server
+    Library.server = function() return nil end
+    Library.save("server", nil)
+    eq(Library.statusSummary(), "Status: no catalog chosen", "status: no catalog")
+    Library.save("server", { url = "https://gone.example.org/opds", username = "u" })
+    eq(Library.statusSummary(), "Status: catalog not found", "status: chosen catalog missing")
+    local server = { url = "http://status.invalid/opds", username = "u" }
+    Library.server = function() return server end
+    local store = Library.openStore(server)
+    store:setMeta("last_sync", tostring(os.time() - 5))
+    store:close()
+    eq(Library.statusSummary(), "Status: synced just now", "status: last sync")
+    Library.job = { mode = "quick" }
+    eq(Library.statusSummary(), "Status: syncing…", "status: syncing")
+    Library.job = nil
+    local shown, synced = {}, {}
+    UIManager.show = function(_self, w) table.insert(shown, w) end
+    UIManager.close = function() end
+    Library.sync = function(mode) table.insert(synced, mode) end
+    Library.showStatus()
+    local row = shown[#shown].buttons_table[1]
+    eq(row[1].text .. " | " .. row[2].text .. " | " .. row[3].text, "Sync now | Full sync | Close", "status page buttons")
+    row[1].callback()
+    row[2].callback()
+    eq(table.concat(synced, ","), "quick,full", "Sync now runs a quick sync, Full sync a full one")
+    os.remove(Library.dbPath(server))
+    Library.server, Library.sync, UIManager.show, UIManager.close = real_server, real_sync, real_show, real_close
+    Library.save("server", saved_choice)
 end
 
 -- The chosen catalog: matched by URL and username, asked about when it moved -------

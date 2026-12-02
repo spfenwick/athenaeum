@@ -16,7 +16,7 @@ Downloaded books show the catalog's current title, authors, series and tags, so 
 
 1. Add your library's catalog in KOReader's OPDS catalog plugin (with its username and password).
 2. Athenæum → **Catalog**: choose it. This runs a full sync.
-3. Athenæum → **Folder**: where cloud books are listed and downloaded to. It defaults to KOReader's download folder. Books already in this folder (not its subfolders) are recognised as catalog books, so they aren't listed twice.
+3. Athenæum → Catalog → **Folder**: where cloud books are listed and downloaded to. It defaults to KOReader's download folder. Books already in this folder (not its subfolders) are recognised as catalog books, so they aren't listed twice.
 
 ## Same settings on every device
 
@@ -54,21 +54,19 @@ Downloads run in the background, one at a time. Files are named like KOReader's 
 | Quick sync | Adds books new to the catalog. Becomes a full sync if the number of books changed | When the file browser opens (at start-up and after closing a book), on wake-up and when Wi-Fi connects |
 | Full sync | Rereads the whole catalog: edited and removed books, series, titles. A catalog that comes back empty removes nothing | Weekly (by default), two minutes after the automatic sync that finds it due, so it doesn't slow start-up or wake-up |
 
-Automatic quick syncs can be turned off (**Quick sync automatically**); full sync can be daily, weekly or never. Neither turns Wi-Fi on. Run either by hand from the menu, or assign **Athenæum: quick sync** to a gesture.
+Automatic quick syncs can be turned off (More → Sync → **Check for new books automatically**); full sync can be daily, weekly or never. Neither turns Wi-Fi on. You rarely need to run one, but **Sync now** and **Full sync** are on the Status page, and **Athenæum: quick sync** can be assigned to a gesture.
 
 ## Menu
 
 | Item | What it does |
 | --- | --- |
-| Quick sync now / Full sync now | Sync immediately |
-| Download missing covers | Fetch every cover not on the device yet, in the background |
-| Refresh all covers | Check every cover with the server and fetch the changed ones |
-| Mark cloud books | Cloud badge on cloud-only books (on) |
-| Mark books on this device | Check mark on downloaded catalog books (off) |
-| Mark books not in the catalog | Crossed-out cloud on folder books missing from the catalog (off) |
-| Status | Catalog, folder, book and cover counts, last syncs and any problems |
-| Timings | How long each step took, for tracking down slowness |
-| Check for updates / Automatic updates | Athenæum's own updates, from its GitHub releases |
+| Catalog: *name* | Choose the catalog from KOReader's OPDS catalogs, and the library **Folder** |
+| Show on covers | **Cloud books**: cloud badge on cloud-only books (on). **Books on this device**: check mark on downloaded catalog books (off). **Books not in the catalog**: crossed-out cloud on folder books missing from the catalog (off) |
+| Status: synced … | When it last synced, or what's wrong. Opens the Status page (catalog, folder, book and cover counts, last syncs, any problems) with **Sync now** and **Full sync** |
+| More → Sync | **Check for new books automatically**, and how often a **Full sync** runs |
+| More → Covers | **Download missing covers** (every cover not on the device yet, in the background) and **Refresh all covers** (check every cover with the server and fetch the changed ones) |
+| More → Timings | How long each step took, for tracking down slowness |
+| Updates (*version*) | **Check for updates** and **Automatic updates**: Athenæum's own updates, from its GitHub releases |
 
 If a KOReader or ZenOS update breaks part of Athenæum, it turns that part off and says so; your books and the file browser keep working.
 
@@ -80,8 +78,8 @@ If a KOReader or ZenOS update breaks part of Athenæum, it turns that part off a
 
 | Problem | What to do |
 | --- | --- |
-| A cloud book shows an old cover | Athenæum → Refresh all covers |
-| New books on the server don't appear | Athenæum → Quick sync now; for edited or removed books, Full sync now |
+| A cloud book shows an old cover | Athenæum → More → Covers → Refresh all covers |
+| New books on the server don't appear | Athenæum → Status → Sync now; for edited or removed books, Full sync |
 | Athenæum says part of it was turned off | Usually after a KOReader or ZenOS update. Check Athenæum → Status and `crash.log`, then update the plugin |
 
 Don't copy Athenæum between devices with Concordance's settings sync; it updates itself.

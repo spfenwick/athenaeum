@@ -20,7 +20,7 @@ See the [user guide](USER_GUIDE.md).
 Download `athenaeum.koplugin.zip` from
 [Releases](https://github.com/spfenwick/athenaeum/releases), unzip it into
 KOReader's `plugins/` folder and restart KOReader. After that it updates
-itself: Athenæum → Check for updates, or Automatic updates (once a day,
+itself: Athenæum → Updates → Check for updates, or Automatic updates (once a day,
 asking first by default).
 
 ## Development
