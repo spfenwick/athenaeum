@@ -45,6 +45,7 @@ local Downloads = require("athenaeum/folder/downloads")
 local ZenSource = require("athenaeum/zenos/zenos_source")
 local Guard = require("athenaeum/support/guard")
 local History = require("athenaeum/zenos/history")
+local SleepCover = require("athenaeum/zenos/sleep_cover")
 local Matcher = require("athenaeum/folder/matcher")
 local Names = require("athenaeum/folder/names")
 local Settings = require("athenaeum/support/settings")
@@ -301,6 +302,8 @@ function Library.load()
     showCatalog(folder, cloud)
     Library.followRenames(folder, renamed)
     Guard.call("history", History.reconcile)
+    -- The catalog's books (and their full-size cover links) are known now.
+    Guard.call("sleep", SleepCover.update)
     Timing.record("catalog: show in folder", Timing.since(t0))
     Timing.record("catalog: load", Timing.since(t_load),
         string.format("%d cloud books, %d on this device", #cloud, #books - #cloud))
@@ -492,6 +495,9 @@ function Library.installHistory()
         saved = function() return Library.settings().history_cloud end,
         set_aside = function() return Library.settings().history_cloud_set_aside end,
     }
+    Guard.call("sleep", SleepCover.install, {
+        state = function(id) return Library.bookState and Library.bookState(id) end,
+    })
 end
 
 function Library.installDeleteHooks()

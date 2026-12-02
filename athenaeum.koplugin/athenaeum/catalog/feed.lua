@@ -180,6 +180,9 @@ local function parseEntry(entry)
         end
     end
     book.cover = thumbnail or image
+    -- The full-size image, when the thumbnail is another link: the sleep
+    -- screen shows it (zenos/sleep_cover.lua).
+    book.cover_full = thumbnail and image ~= thumbnail and image or nil
     return book, subsection
 end
 

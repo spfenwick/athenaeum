@@ -14,6 +14,9 @@ Covers.request(books)
     while a download runs are batched into the next one.
 Covers.busy()
     true while downloading, so file browsers keep polling for covers.
+Covers.downloadSleepCover(fetch, root, dir, book) / Covers.requestSleepCover(book, done)
+    one book's full-size cover, for the sleep screen (zenos/sleep_cover.lua),
+    kept in the "sleep" subfolder: only the newest one is kept.
 ]]
 
 local lfs = require("libs/libkoreader-lfs")
@@ -24,6 +27,7 @@ local Covers = {
     job = nil,      -- { pid, fd, books }
     pending = {},   -- id -> book, asked for while a job runs
     pending_count = 0,
+    sleep_job = nil, -- { pid, fd, id, done }: a full-size cover for the sleep screen
     on_arrived = nil, -- function(books) whose cover state a job changed
     current = nil,  -- function(book) -> the catalog's table for that book now, or nil
 }
@@ -59,6 +63,66 @@ function Covers.fileFor(id, ext)
     local bucket = tostring(id):sub(1, 2):lower()
     if not bucket:match("^%w%w$") then bucket = "_" end
     return bucket .. "/" .. id .. "." .. ext
+end
+
+-- Full-size covers for the sleep screen --------------------------------------------
+
+-- Subfolder of the covers folder (book covers' subfolders are two
+-- characters, or "_"). Holds one file, "<id>.<ext>": the cover of the newest
+-- cloud book in the history.
+Covers.SLEEP_DIR = "sleep"
+
+local SLEEP_EXTS = { "jpg", "png", "webp", "gif" }
+
+local function safeId(id)
+    return type(id) == "string" and id:match("^[%w%-]+$") ~= nil
+end
+
+--- The book's full-size cover in dir (the covers folder), or nil.
+function Covers.sleepCoverPath(dir, id)
+    if not (dir and safeId(id)) then return nil end
+    for _i, ext in ipairs(SLEEP_EXTS) do
+        local p = dir .. "/" .. Covers.SLEEP_DIR .. "/" .. id .. "." .. ext
+        if lfs.attributes(p, "mode") == "file" then return p end
+    end
+    return nil
+end
+
+--- Blocking: downloads one book's full-size cover ({ id, href }) into the
+-- sleep folder, removing the one there before (it's for an older book).
+-- opts.image_size as for Covers.download. Returns { file = path, w, h },
+-- { failed = true } (the server had no usable image) or { network_error }.
+function Covers.downloadSleepCover(fetch, root, dir, book, opts)
+    opts = opts or {}
+    local measure = opts.image_size or imageSize
+    if not (safeId(book.id) and book.href) then return { failed = true } end
+    local data, err, kind = fetch(require("athenaeum/catalog/sync").resolve(root, book.href))
+    if data == nil and kind ~= "http" then return { network_error = err or "network error" } end
+    local ext = Covers.imageType(data)
+    local w, h
+    if ext then w, h = measure(data) end
+    if not (w and h) then return { failed = true } end
+    local sleep_dir = dir .. "/" .. Covers.SLEEP_DIR
+    lfs.mkdir(sleep_dir) -- fails harmlessly if it exists
+    local path = sleep_dir .. "/" .. book.id .. "." .. ext
+    local tmp = path .. ".part"
+    local f = io.open(tmp, "wb")
+    local written = f and f:write(data)
+    if f then f:close() end
+    if not (written and os.rename(tmp, path)) then
+        os.remove(tmp)
+        return { network_error = "couldn't save the cover" }
+    end
+    -- Only the newest is kept.
+    local ok, iter, d = pcall(lfs.dir, sleep_dir)
+    if ok then
+        local old = {}
+        for name in iter, d do
+            if name ~= "." and name ~= ".." and sleep_dir .. "/" .. name ~= path then old[#old + 1] = name end
+        end
+        for _i, name in ipairs(old) do os.remove(sleep_dir .. "/" .. name) end
+    end
+    return { file = path, w = w, h = h }
 end
 
 --- Downloads covers, writing each file atomically and recording it in the
@@ -223,7 +287,9 @@ function Covers.cleanup(store, dir)
     end
     for _i, name in ipairs(names) do
         local path = dir .. "/" .. name
-        if lfs.attributes(path, "mode") == "directory" then
+        if name == Covers.SLEEP_DIR then -- luacheck: ignore 542
+            -- Not a book's list cover (see downloadSleepCover): kept.
+        elseif lfs.attributes(path, "mode") == "directory" then
             for sub in lfs.dir(path) do
                 if sub ~= "." and sub ~= ".." and not used[name .. "/" .. sub] then
                     os.remove(path .. "/" .. sub)
@@ -386,6 +452,47 @@ end
 
 function Covers.poll()
     return require("athenaeum/support/guard").call("jobs", pollCovers)
+end
+
+local function pollSleepCover()
+    local job = Covers.sleep_job
+    if not job then return end
+    local done, result = require("athenaeum/support/subprocess").collect(job, "sleep cover result")
+    if not done then
+        require("ui/uimanager"):scheduleIn(1, Covers.pollSleepCover)
+        return
+    end
+    Covers.sleep_job = nil
+    if type(result) ~= "table" then result = { network_error = "the cover download stopped unexpectedly" } end
+    if result.network_error then logger.info("Athenaeum: sleep cover:", result.network_error) end
+    if job.done then job.done(job.id, result) end
+end
+
+function Covers.pollSleepCover()
+    return require("athenaeum/support/guard").call("jobs", pollSleepCover)
+end
+
+--- Downloads a book's full-size cover in the background (book: { id,
+-- cover_full_href }); done(id, result) gets downloadSleepCover's result.
+-- Returns true if it was started (false: no network or server, or one is
+-- downloading already).
+function Covers.requestSleepCover(book, done)
+    if Covers.sleep_job or not book.cover_full_href or not Covers.canFetch() then return false end
+    local cfg = Covers.config
+    local item = { id = book.id, href = book.cover_full_href }
+    local pid, fd = require("athenaeum/support/subprocess").start(function()
+        local Http = require("athenaeum/catalog/http")
+        local ok, result = pcall(Covers.downloadSleepCover,
+            Http.retrying(Http.fetcher(cfg.server)), cfg.server.url, cfg.dir, item)
+        return ok and result or { network_error = tostring(result) }
+    end)
+    if not pid then
+        logger.warn("Athenaeum: can't start sleep cover download", fd)
+        return false
+    end
+    Covers.sleep_job = { pid = pid, fd = fd, id = book.id, done = done }
+    require("ui/uimanager"):scheduleIn(1, Covers.pollSleepCover)
+    return true
 end
 
 return Covers
