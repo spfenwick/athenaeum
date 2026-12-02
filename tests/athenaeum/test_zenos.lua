@@ -304,6 +304,216 @@ do
     Virtual.setCatalog(nil, {})
 end
 
+-- The sleep screen shows a cloud book read on another device ----------------------------
+
+do
+    local Library = require("athenaeum/library")
+    local SleepCover = require("athenaeum/zenos/sleep_cover")
+    local Guard = require("athenaeum/support/guard")
+    local ReadHistory = require("readhistory")
+    local UIManager = require("ui/uimanager")
+    local Screensaver = require("ui/screensaver")
+    local FileManager = require("apps/filemanager/filemanager")
+    local Blitbuffer = require("ffi/blitbuffer")
+    check(SleepCover.installed, "sleep cover: installed with the history")
+
+    local folder = TMP .. "/sleeplib"
+    rmrf(folder); mkdir(folder)
+    local server = { url = "http://sleep.invalid/opds", username = "u" }
+    local real_server, real_tick = Library.server, UIManager.nextTick
+    Library.server = function() return server end
+    UIManager.nextTick = function(_self, fn) fn() end
+    Library.save("folder", folder)
+    local FAR = "bbbbbbbb-0000-4000-8000-000000000001"  -- read elsewhere, not downloaded
+    local NEAR = "bbbbbbbb-0000-4000-8000-000000000002" -- downloaded here
+    local dir = Library.coversDir(server)
+    rmrf(dir); mkdir(dir .. "/bb")
+    local function png(path, w, h)
+        local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8)
+        bb:fill(Blitbuffer.COLOR_GRAY)
+        bb:writePNG(path)
+        bb:free()
+    end
+    png(dir .. "/bb/" .. FAR .. ".png", 30, 45) -- the list thumbnail
+    local store = Store.open(Library.dbPath(server), false)
+    store:upsertBooks({
+        { uuid = FAR, title = "Far", authors = { "Bo Writer" }, cover = "/thumb/1", cover_full = "/cover/1" },
+        { uuid = NEAR, title = "Near", authors = { "Ann Author" } },
+    }, 1)
+    store:setCover(FAR, "bb/" .. FAR .. ".png", 30, 45, {})
+    store:close()
+    local near = folder .. "/Ann Author - Near.epub"
+    local f = io.open(near, "w"); f:write("x"); f:close()
+    local far = folder .. "/Bo Writer - Far.epub" -- its cloud entry
+    Library.load()
+    eq(Virtual.by_path[far] and Virtual.by_path[far].cover_full_href, "/cover/1", "sleep cover: catalog has the link")
+
+    local function history(far_time, near_time)
+        ReadHistory.hist = {
+            { time = far_time, file = far, text = "far", dim = false, select_enabled = false },
+            { time = near_time, file = near, text = "near", dim = false, select_enabled = true },
+        }
+        table.sort(ReadHistory.hist, function(a, b) return a.time > b.time end)
+        G_reader_settings:saveSetting("lastfile", near)
+    end
+    local saved_type = G_reader_settings:readSetting("screensaver_type")
+    G_reader_settings:saveSetting("screensaver_type", "cover")
+    G_reader_settings:makeTrue("screensaver_show_message")
+
+    -- A screensaver as KOReader's setup leaves it (a random image after
+    -- excluding lastfile's book, which also hides the message).
+    local function saver(ui)
+        return { ui = ui or {}, screensaver_type = "random_image", image_file = "resources/koreader.png",
+            show_message = false }
+    end
+    local function shown(s)
+        return s.image and s.image:getWidth() or nil
+    end
+
+    -- Read on another device after the downloaded book: its cover.
+    history(300, 200)
+    local s = saver()
+    check(SleepCover.apply(s, nil), "sleep cover: cloud book shown")
+    eq(shown(s), 30, "sleep cover: the thumbnail without a full-size cover")
+    eq(s.image_file, nil, "sleep cover: KOReader's image dropped")
+    eq(s.screensaver_type, "cover", "sleep cover: a cover again, not a random image")
+    eq(s.show_message, true, "sleep cover: the message as set")
+    s.image:free()
+
+    -- The full-size cover, once there, is preferred.
+    mkdir(dir .. "/sleep")
+    png(dir .. "/sleep/" .. FAR .. ".png", 60, 90)
+    s = saver()
+    SleepCover.apply(s, nil)
+    eq(shown(s), 60, "sleep cover: full-size cover preferred")
+    s.image:free()
+
+    -- An image KOReader decoded (lastfile's cover) is freed when replaced.
+    s = saver()
+    local freed = false
+    s.image = { free = function() freed = true end }
+    SleepCover.apply(s, nil)
+    check(freed, "sleep cover: KOReader's decoded cover freed")
+    s.image:free()
+
+    -- When KOReader's choice stands.
+    history(100, 200)
+    s = saver()
+    check(not SleepCover.apply(s, nil) and s.image_file == "resources/koreader.png",
+        "sleep cover: downloaded book read later: KOReader's choice")
+    history(200, 200)
+    check(not SleepCover.apply(saver(), nil), "sleep cover: same time: the downloaded book")
+    history(300, 200)
+    check(not SleepCover.apply(saver({ document = {} }), nil), "sleep cover: a book open: its own cover")
+    check(not SleepCover.apply({ screensaver_type = "random_image" }, nil), "sleep cover: no UI: nothing")
+    G_reader_settings:makeTrue("screensaver_hide_cover_in_filemanager")
+    check(not SleepCover.apply(saver(), nil), "sleep cover: hide cover in file manager followed")
+    G_reader_settings:delSetting("screensaver_hide_cover_in_filemanager")
+    G_reader_settings:saveSetting("screensaver_type", "random_image")
+    check(not SleepCover.apply(saver(), nil), "sleep cover: another sleep screen type")
+    G_reader_settings:saveSetting("poweroff_screensaver_type", "cover")
+    s = saver()
+    check(SleepCover.apply(s, "poweroff"), "sleep cover: poweroff's own type followed")
+    s.image:free()
+    G_reader_settings:delSetting("poweroff_screensaver_type")
+    G_reader_settings:saveSetting("screensaver_type", "cover")
+
+    -- Finished and on-hold books, with Concordance's status.
+    local real_state = SleepCover.state
+    local status
+    SleepCover.state = function(id) return id == FAR and status and { status = status } or nil end
+    status = "complete"
+    s = saver()
+    check(SleepCover.apply(s, nil), "sleep cover: finished book shown without the option")
+    s.image:free()
+    G_reader_settings:makeTrue("screensaver_exclude_finished_books")
+    check(not SleepCover.apply(saver(), nil), "sleep cover: finished book excluded")
+    status = "abandoned"
+    check(SleepCover.apply(saver(), nil), "sleep cover: on hold isn't finished")
+    G_reader_settings:makeTrue("screensaver_exclude_on_hold_books")
+    check(not SleepCover.apply(saver(), nil), "sleep cover: on-hold book excluded")
+    G_reader_settings:delSetting("screensaver_exclude_finished_books")
+    G_reader_settings:delSetting("screensaver_exclude_on_hold_books")
+    status = nil
+
+    -- No cover at all: KOReader's choice.
+    os.remove(dir .. "/sleep/" .. FAR .. ".png")
+    os.rename(dir .. "/bb/" .. FAR .. ".png", dir .. "/bb/away.png")
+    s = saver()
+    check(not SleepCover.apply(s, nil) and s.image_file == "resources/koreader.png",
+        "sleep cover: no cover file: KOReader's choice")
+    os.rename(dir .. "/bb/away.png", dir .. "/bb/" .. FAR .. ".png")
+
+    -- Through KOReader's own Screensaver:setup.
+    local real_instance = FileManager.instance
+    FileManager.instance = { bookinfo = { getCoverImage = function() return nil end } }
+    Screensaver:setup()
+    eq(Screensaver.screensaver_type, "cover", "sleep cover: KOReader's setup, then the cloud book")
+    eq(Screensaver.image and Screensaver.image:getWidth(), 30, "sleep cover: through setup: its cover")
+    if Screensaver.image then Screensaver.image:free() end
+    Screensaver.image = nil
+    -- An error turns the feature off, leaving KOReader's choice.
+    SleepCover.state = function() error("state bug") end
+    Screensaver:setup()
+    check(Screensaver.image == nil and Screensaver.screensaver_type == "random_image",
+        "sleep cover: an error leaves KOReader's choice")
+    check(not Guard.ok("sleep"), "sleep cover: turned off after an error")
+    Guard.failed.sleep = nil
+    SleepCover.state = real_state
+    FileManager.instance = real_instance
+
+    -- The full-size cover is asked for when the book reaches the top.
+    local real_request, requests = Covers.requestSleepCover, {}
+    local real_now, now = SleepCover.now, 1000
+    SleepCover.now = function() return now end
+    Covers.requestSleepCover = function(book, done)
+        requests[#requests + 1] = { id = book.id, done = done }
+        return true
+    end
+    SleepCover.tried = {}
+    history(300, 200)
+    check(SleepCover.update() and requests[1] and requests[1].id == FAR, "sleep cover: full size asked for")
+    requests[1].done(FAR, { failed = true })
+    check(not SleepCover.update(), "sleep cover: failed: not asked again at once")
+    now = now + SleepCover.RETRY_FAILED + 1
+    check(SleepCover.update(), "sleep cover: failed: asked again a day later")
+    requests[#requests].done(FAR, { network_error = "timeout" })
+    now = now + SleepCover.RETRY_NETWORK + 1
+    check(SleepCover.update(), "sleep cover: network error: asked again soon")
+    requests[#requests].done(FAR, { file = "x" })
+    eq(SleepCover.tried[FAR], nil, "sleep cover: downloaded: forgotten")
+    png(dir .. "/sleep/" .. FAR .. ".png", 60, 90)
+    check(not SleepCover.update(), "sleep cover: already downloaded")
+    os.remove(dir .. "/sleep/" .. FAR .. ".png")
+    SleepCover.screen_height = function() return 40 end
+    check(not SleepCover.update(), "sleep cover: thumbnail as tall as the screen: enough")
+    SleepCover.screen_height = function() return 1000 end
+    history(100, 200)
+    check(not SleepCover.update(), "sleep cover: not the newest: not asked for")
+    history(300, 200)
+    G_reader_settings:saveSetting("screensaver_type", "random_image")
+    check(not SleepCover.update(), "sleep cover: another sleep screen type: not asked for")
+    G_reader_settings:saveSetting("screensaver_type", "cover")
+    Virtual.by_path[far].cover_full_href = nil
+    check(not SleepCover.update(), "sleep cover: no full-size link: not asked for")
+    Virtual.by_path[far].cover_full_href = "/cover/1"
+    -- Saving the history asks (Concordance adding a book read elsewhere).
+    local before = #requests
+    ReadHistory:_flush()
+    eq(#requests, before + 1, "sleep cover: asked for after the history is saved")
+    Covers.requestSleepCover, SleepCover.now, SleepCover.screen_height = real_request, real_now, nil
+    SleepCover.tried = {}
+
+    G_reader_settings:saveSetting("screensaver_type", saved_type)
+    G_reader_settings:delSetting("screensaver_show_message")
+    G_reader_settings:delSetting("lastfile")
+    ReadHistory.hist = {}
+    ReadHistory:_flush()
+    Library.server, UIManager.nextTick = real_server, real_tick
+    Library.save("folder", nil)
+    Virtual.setCatalog(nil, {})
+end
+
 -- History safeguards: KOReader's clearMissing, sharp drops ------------------------
 
 do

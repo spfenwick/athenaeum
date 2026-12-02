@@ -17,7 +17,7 @@ names.lua): kept when the catalog's title changes.
 local SQ3 = require("lua-ljsqlite3/init")
 local logger = require("logger")
 
-local SCHEMA_VERSION = 9
+local SCHEMA_VERSION = 10
 
 local SCHEMA = [[
 CREATE TABLE IF NOT EXISTS books (
@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS books (
     cover_modified TEXT,
     cover_checked INTEGER,
     file_stem TEXT,
-    file_ext TEXT
+    file_ext TEXT,
+    cover_full TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -93,6 +94,13 @@ function Store.open(path, wal)
     conn:set_busy_timeout(5000)
     conn:exec(wal and "PRAGMA journal_mode=WAL;" or "PRAGMA journal_mode=TRUNCATE;")
     local version = tonumber(conn:rowexec("PRAGMA user_version;")) or 0
+    if version == 9 then
+        -- 10 only adds the full-size cover link: kept, so the covers
+        -- downloaded aren't fetched again. Books get the link at the next
+        -- full sync.
+        conn:exec("ALTER TABLE books ADD COLUMN cover_full TEXT; PRAGMA user_version=" .. SCHEMA_VERSION .. ";")
+        version = SCHEMA_VERSION
+    end
     if version ~= 0 and version ~= SCHEMA_VERSION then
         -- A cache: start again rather than migrate (a full sync refills it).
         logger.info("Athenaeum: catalog schema", version, "-> rebuilding")
@@ -138,8 +146,8 @@ end
 
 local UPSERT = [[
 INSERT INTO books (uuid, calibre_id, title, authors, tags, language, publisher,
-    published, added, pages, summary, formats, cover, size, seen, match_title, match_author)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    published, added, pages, summary, formats, cover, size, seen, match_title, match_author, cover_full)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(uuid) DO UPDATE SET
     calibre_id = excluded.calibre_id, title = excluded.title,
     authors = excluded.authors, tags = excluded.tags, language = excluded.language,
@@ -147,6 +155,7 @@ ON CONFLICT(uuid) DO UPDATE SET
     added = excluded.added, pages = excluded.pages, summary = excluded.summary,
     formats = excluded.formats, cover = excluded.cover, size = excluded.size,
     seen = excluded.seen, match_title = excluded.match_title, match_author = excluded.match_author,
+    cover_full = excluded.cover_full,
     -- A new cover link means a new cover: forget the downloaded one.
     cover_file = CASE WHEN cover IS excluded.cover THEN cover_file END,
     cover_w = CASE WHEN cover IS excluded.cover THEN cover_w END,
@@ -188,7 +197,7 @@ function Store:upsertBooks(books, seen)
             stmt:reset():bind(b.uuid, b.calibre_id, b.title, join(b.authors), join(b.tags),
                 b.languages and b.languages[1], b.publisher, b.published, b.added, pages,
                 b.summary, formatsText(b.formats), b.cover, size, seen,
-                normalize(b.title), normalize(b.authors and b.authors[1])):step()
+                normalize(b.title), normalize(b.authors and b.authors[1]), b.cover_full):step()
             stmt:clearbind()
         end
     end
@@ -244,7 +253,7 @@ function Store:listing()
     local stmt = self.conn:prepare([[SELECT uuid, title, authors, tags, language,
         CAST(added AS REAL), CAST(size AS REAL), series, series_index, CAST(pages AS REAL),
         cover, cover_file, CAST(cover_w AS REAL), CAST(cover_h AS REAL), CAST(cover_failed AS REAL),
-        match_title, match_author, cover_stale, file_stem, file_ext FROM books;]])
+        match_title, match_author, cover_stale, file_stem, file_ext, cover_full FROM books;]])
     local row = {}
     while stmt:step(row) do
         local book = setmetatable({
@@ -254,7 +263,7 @@ function Store:listing()
             cover_href = row[11], cover_file = row[12], cover_w = row[13],
             cover_h = row[14], cover_failed = row[15],
             match_title = row[16], match_author = row[17], cover_stale = row[18] ~= nil or nil,
-            file_stem = row[19], file_ext = row[20],
+            file_stem = row[19], file_ext = row[20], cover_full_href = row[21],
         }, ListingRow)
         out[#out + 1] = book
         if row[11] ~= nil then with_cover = with_cover + 1 end

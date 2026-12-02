@@ -564,3 +564,111 @@ do
     Virtual.covers_dir = dir_before
     Virtual.canFetchCovers = nil
 end
+
+-- Full-size covers for the sleep screen ---------------------------------------------------
+
+do
+    -- The feed keeps the full image's link when the thumbnail is another one.
+    local function entry(links)
+        return Feed.parse([[<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>X</title>
+<id>urn:uuid:33333333-3333-4333-8333-333333333333</id>
+<link rel="http://opds-spec.org/acquisition" href="/opds/download/7/epub/" type="application/epub+zip"/>
+]] .. links .. [[</entry></feed>]]).books[1]
+    end
+    local both = entry([[<link href="/opds/cover/7" rel="http://opds-spec.org/image"/>
+<link href="/opds/thumb/7" rel="http://opds-spec.org/image/thumbnail"/>]])
+    eq(both.cover, "/opds/thumb/7", "sleep cover: list cover is the thumbnail")
+    eq(both.cover_full, "/opds/cover/7", "sleep cover: full image kept")
+    local same = entry([[<link href="/opds/cover/7" rel="http://opds-spec.org/image"/>
+<link href="/opds/cover/7" rel="http://opds-spec.org/image/thumbnail"/>]])
+    eq(same.cover_full, nil, "sleep cover: same link twice: no full image")
+    local only = entry([[<link href="/opds/cover/7" rel="http://opds-spec.org/image"/>]])
+    eq(only.cover, "/opds/cover/7", "sleep cover: image alone is the list cover")
+    eq(only.cover_full, nil, "sleep cover: image alone: no full image")
+
+    -- Stored, and given with the listing.
+    local SQ3 = require("lua-ljsqlite3/init")
+    local path = TMP .. "/db/sleep.sqlite3"
+    os.remove(path)
+    local store = Store.open(path, false)
+    store:upsertBooks({ { uuid = "s-1", title = "S", cover = "/t/1", cover_full = "/c/1" },
+        { uuid = "s-2", title = "T", cover = "/t/2" } }, 1)
+    local rows = {}
+    for _i, b in ipairs(store:listing()) do rows[b.id] = b end
+    eq(rows["s-1"].cover_full_href, "/c/1", "sleep cover: link in the listing")
+    eq(rows["s-2"].cover_full_href, nil, "sleep cover: none without one")
+    store:upsertBooks({ { uuid = "s-1", title = "S", cover = "/t/1" } }, 2)
+    eq(store:listing()[1].cover_full_href, nil, "sleep cover: a sync without it clears it")
+    store:close()
+
+    -- Schema 9 is upgraded in place: books and downloaded covers kept.
+    path = TMP .. "/db/v9.sqlite3"
+    os.remove(path)
+    local conn = SQ3.open(path)
+    conn:exec([[CREATE TABLE books (uuid TEXT PRIMARY KEY, calibre_id INTEGER, title TEXT, authors TEXT,
+        tags TEXT, language TEXT, publisher TEXT, published INTEGER, added INTEGER, pages INTEGER,
+        summary TEXT, formats TEXT, cover TEXT, size INTEGER, series TEXT, series_index REAL, seen INTEGER,
+        series_seen INTEGER, cover_file TEXT, cover_w INTEGER, cover_h INTEGER, cover_failed INTEGER,
+        match_title TEXT, match_author TEXT, cover_stale INTEGER, cover_etag TEXT, cover_modified TEXT,
+        cover_checked INTEGER, file_stem TEXT, file_ext TEXT);
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE local_files (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, uuids TEXT,
+            title TEXT, authors TEXT, md5 TEXT);
+        INSERT INTO books (uuid, title, cover, cover_file) VALUES ('v9-1', 'Kept', '/t/9', 'v9/v9-1.png');
+        INSERT INTO meta VALUES ('last_full_sync', '123');
+        PRAGMA user_version=9;]])
+    conn:close()
+    store = Store.open(path, false)
+    eq(store:count(), 1, "schema 9: books kept")
+    eq(store:getMeta("last_full_sync"), "123", "schema 9: sync state kept")
+    eq(store:listing()[1].cover_file, "v9/v9-1.png", "schema 9: downloaded cover kept")
+    store:upsertBooks({ { uuid = "v9-1", title = "Kept", cover = "/t/9", cover_full = "/c/9" } }, 2)
+    eq(store:listing()[1].cover_full_href, "/c/9", "schema 9: full image link stored after upgrade")
+    eq(store:listing()[1].cover_file, "v9/v9-1.png", "schema 9: same list cover still downloaded")
+    store:close()
+    store = Store.open(path, false)
+    eq(store:count(), 1, "schema 10: opened again unchanged")
+    store:close()
+
+    -- Downloading one: kept alone in the sleep folder.
+    local Blitbuffer = require("ffi/blitbuffer")
+    local png_path = TMP .. "/sleep-sample.png"
+    local bb = Blitbuffer.new(60, 90, Blitbuffer.TYPE_BB8)
+    bb:fill(Blitbuffer.COLOR_GRAY)
+    bb:writePNG(png_path)
+    bb:free()
+    local f = io.open(png_path, "rb"); local png = f:read("*a"); f:close()
+    local dir = TMP .. "/covers-sleep"
+    rmrf(dir); mkdir(dir)
+    local asked
+    local fetch = function(url) asked = url; return png end
+    local A = "aaaaaaaa-1111-4000-8000-000000000001"
+    local B = "aaaaaaaa-1111-4000-8000-000000000002"
+    eq(Covers.sleepCoverPath(dir, A), nil, "sleep cover: none yet")
+    local r = Covers.downloadSleepCover(fetch, ORIGIN .. "/opds", dir, { id = A, href = "/opds/cover/1" })
+    eq(asked, ORIGIN .. "/opds/cover/1", "sleep cover: link resolved against the server")
+    eq(r.file, dir .. "/sleep/" .. A .. ".png", "sleep cover: saved by id")
+    eq(r.w, 60, "sleep cover: measured")
+    eq(Covers.sleepCoverPath(dir, A), r.file, "sleep cover: found")
+    r = Covers.downloadSleepCover(fetch, ORIGIN .. "/opds", dir, { id = B, href = "/opds/cover/2" })
+    eq(Covers.sleepCoverPath(dir, B), r.file, "sleep cover: newer one saved")
+    eq(Covers.sleepCoverPath(dir, A), nil, "sleep cover: older one removed")
+
+    r = Covers.downloadSleepCover(function() return "<html>no</html>" end, ORIGIN, dir, { id = A, href = "/x" })
+    check(r.failed and not r.file, "sleep cover: not an image: failed")
+    r = Covers.downloadSleepCover(function() return nil, "404", "http" end, ORIGIN, dir, { id = A, href = "/x" })
+    check(r.failed, "sleep cover: HTTP error: failed")
+    r = Covers.downloadSleepCover(function() return nil, "timeout", "network" end, ORIGIN, dir, { id = A, href = "/x" })
+    eq(r.network_error, "timeout", "sleep cover: network error reported")
+    check(Covers.downloadSleepCover(fetch, ORIGIN, dir, { id = "../evil", href = "/x" }).failed,
+        "sleep cover: odd ids refused")
+    eq(Covers.sleepCoverPath(dir, "../evil"), nil, "sleep cover: odd ids never looked up")
+    eq(Covers.sleepCoverPath(dir, B), dir .. "/sleep/" .. B .. ".png", "sleep cover: failures keep the one there")
+
+    -- Cleaning up the list covers leaves it alone.
+    store = Store.open(TMP .. "/db/sleep.sqlite3", false)
+    Covers.cleanup(store, dir)
+    store:close()
+    eq(Covers.sleepCoverPath(dir, B), dir .. "/sleep/" .. B .. ".png", "sleep cover: kept by cleanup")
+end

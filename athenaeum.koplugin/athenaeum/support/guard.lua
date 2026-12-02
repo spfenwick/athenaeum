@@ -33,6 +33,8 @@ Features:
   zenos    cloud books in ZenOS's Authors, Series and Tags tabs, and the
            open and tag hooks in zenos_source.lua
   history  cloud books in the reading history (history.lua)
+  sleep    the "Book cover" sleep screen shows a cloud book read on another
+           device (zenos/sleep_cover.lua); off: KOReader's own choice
   metadata downloaded books shown with the catalog's metadata, under
            their custom metadata (Library.installCatalogMetadataHook)
   jobs     background tasks, menu actions: an error is logged and reported,
@@ -219,6 +221,8 @@ function Guard.check()
         requires("listing", "ui/widget/filechooser", { getList = 3 })
     end
     requires("open", "apps/reader/readerui", { showReader = 2 })
+    requires("sleep", "ui/screensaver", { setup = 3 })
+    requires("sleep", "readhistory", { _flush = 1, getIndexByFile = 2 })
     requires("library", "docsettings", { flush = 1 })
     requires("listing", "ui/widget/booklist", { hasBookBeenOpened = 1 })
     requires("listing", "readcollection", { isFileInCollections = 2 })
