@@ -6,6 +6,7 @@ the buttons of a cloud book's details sheet.
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
+local logger = require("logger")
 
 local Downloads = require("athenaeum/folder/downloads")
 local Guard = require("athenaeum/support/guard")
@@ -348,19 +349,47 @@ function Library.menuEntry(plugin)
     }
 end
 
+local asked_moved -- once per KOReader session
+
+--- The chosen catalog isn't among the OPDS catalogs, but one there has its
+-- title (Library.movedServer): asks whether to use it. Yes moves the
+-- catalog database and covers to it (Library.moveCatalog), loads and runs
+-- a full sync, which also replaces links to the old address. The question
+-- names both addresses, as either could be the newer one (the choice may
+-- have come from another device by settings sync).
+function Library.askMovedServer()
+    if asked_moved then return end
+    local s = Library.movedServer()
+    if not s then return end
+    asked_moved = true
+    local chosen = Library.settings().server
+    local ConfirmBox = require("ui/widget/confirmbox")
+    UIManager:show(ConfirmBox:new{
+        text = T(_("No OPDS catalog has the address %1.\n\nUse %2 (%3)?"),
+            chosen.url or "?", s.title or s.url, s.url),
+        ok_text = _("Use it"),
+        ok_callback = Guard.task("jobs", function()
+            local ok, why = Library.moveCatalog(chosen, s)
+            if not ok then
+                logger.warn("Athenaeum: kept a new catalog database for the moved catalog:", why)
+            end
+            Library.save("server", Library.serverChoice(s))
+            Library.loadShowingProgress()
+            Library.sync("full")
+        end),
+    })
+end
+
 function Library.serverMenu()
     local items = {}
     local chosen = Library.settings().server
     for _i, s in ipairs(Library.opdsServers()) do
         table.insert(items, {
             text = s.title or s.url,
-            checked_func = function()
-                return type(chosen) == "table" and chosen.url == s.url
-                    and (chosen.username or "") == (s.username or "")
-            end,
+            checked_func = function() return Library.isChosen(s, chosen) end,
             check_callback_closes_menu = true,
             callback = function(touchmenu_instance)
-                Library.save("server", { url = s.url, username = s.username })
+                Library.save("server", Library.serverChoice(s))
                 chosen = Library.settings().server
                 Library.loadShowingProgress(touchmenu_instance)
                 Library.sync("quick")

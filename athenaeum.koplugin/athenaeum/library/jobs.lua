@@ -412,6 +412,8 @@ function Library.onFileManagerReady()
         UIManager:unschedule(scheduledCheck)
         UIManager:scheduleIn(CHECK_DELAY, scheduledCheck)
     end
+    -- The chosen catalog's URL changed: ask, once the browser is drawn.
+    if not server then UIManager:scheduleIn(CHECK_DELAY, Guard.task("jobs", Library.askMovedServer)) end
     Timing.record(reopened and "startup: plugin (reopened)" or "startup: plugin", Timing.since(t_start),
         reopened and "catalog already loaded" or "catalog load")
 end

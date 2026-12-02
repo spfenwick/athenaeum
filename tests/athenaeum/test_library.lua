@@ -762,3 +762,87 @@ do
         end
     end
 end
+
+-- The chosen catalog: matched by URL and username, asked about when it moved -------
+
+do
+    local Library = require("athenaeum/library")
+    local DataStorage = require("datastorage")
+    local LuaSettings = require("luasettings")
+    local UIManager = require("ui/uimanager")
+    local opds_path = DataStorage:getSettingsDir() .. "/opds.lua"
+    local function catalogs(list)
+        local s = LuaSettings:open(opds_path)
+        s:saveSetting("servers", list)
+        s:flush()
+    end
+    local real_sync, real_load_progress, real_show = Library.sync, Library.loadShowingProgress, UIManager.show
+    local synced, shown = {}, {}
+    Library.sync = function(mode) table.insert(synced, mode) end
+    Library.loadShowingProgress = function() end
+    UIManager.show = function(_self, w) table.insert(shown, w) end
+    local saved_choice = Library.settings().server
+
+    eq(Library.normalUrl(" HTTPS://Books.Example.COM/OPDS/ "), "https://books.example.com/OPDS",
+        "URL normalized: trimmed, no trailing slash, scheme and host in lower case")
+
+    local old = { title = "My Library", url = "https://books.example.com/opds", username = "u", password = "p" }
+    catalogs({ old })
+    Library.save("server", Library.serverChoice(old))
+    local kept = Library.settings().server
+    check(kept.title == "My Library" and kept.url == old.url and kept.username == "u" and kept.password == nil,
+        "chosen catalog kept by URL, username and title, no password")
+    catalogs({ { title = "Renamed", url = "https://Books.example.com/opds/", username = "u", password = "p" } })
+    check(Library.server() and Library.server().title == "Renamed", "a renamed catalog is still found by its URL")
+    eq(Library.movedServer(), nil, "a found catalog isn't asked about")
+    catalogs({ { title = "My Library", url = old.url, username = "someone else", password = "p" } })
+    eq(Library.server(), nil, "another username isn't the chosen catalog")
+
+    -- The URL changed: asked about, and the database and covers move with it.
+    local new = { title = "My Library", url = "https://library.example.org/opds", username = "u", password = "p" }
+    catalogs({ new, { title = "Project Gutenberg", url = "https://m.gutenberg.org/ebooks.opds/?format=opds" } })
+    eq(Library.server(), nil, "a moved catalog isn't used without asking")
+    check(Library.movedServer() and Library.movedServer().url == new.url, "a moved catalog with the same title is offered")
+    local db_old, covers_old = Library.dbPath(old), Library.coversDir(old)
+    local f = assert(io.open(db_old, "w")) f:write("db") f:close()
+    lfs.mkdir(covers_old)
+    f = assert(io.open(covers_old .. "/1.jpg", "w")) f:write("jpg") f:close()
+    Library.askMovedServer()
+    local asked = shown[#shown]
+    check(asked and asked.text:find("No OPDS catalog has the address " .. old.url, 1, true)
+        and asked.text:find(new.url, 1, true), "asked about the moved catalog, naming both addresses")
+    local n = #shown
+    Library.askMovedServer()
+    eq(#shown, n, "asked once per session")
+    asked.ok_callback()
+    check(Library.isChosen(new, Library.settings().server) and Library.settings().server.title == "My Library",
+        "yes: the moved catalog is chosen")
+    check(Library.server() and Library.server().url == new.url, "and found")
+    check(lfs.attributes(Library.dbPath(new), "mode") == "file" and not lfs.attributes(db_old, "mode"),
+        "the catalog database moved to the new catalog's")
+    check(lfs.attributes(Library.coversDir(new) .. "/1.jpg", "mode") == "file", "the covers moved with it")
+    eq(synced[#synced], "full", "a full sync after the move")
+
+    -- Not moved over another database; not while a job runs.
+    local other = { url = "https://third.example.org/opds", username = "u" }
+    f = assert(io.open(Library.dbPath(other), "w")) f:write("other") f:close()
+    local ok = Library.moveCatalog(new, other)
+    check(not ok and lfs.attributes(Library.dbPath(new), "mode") == "file", "a database already there: nothing moved")
+    Library.job = { mode = "full" }
+    check(not Library.moveCatalog(new, { url = "https://fourth.example.org/opds" }), "not moved while a job runs")
+    Library.job = nil
+
+    -- Two catalogs with the title, or a choice without one: not asked.
+    Library.save("server", { url = "https://gone.example.org/opds", username = "u", title = "My Library" })
+    catalogs({ new, { title = "My Library", url = "https://b.example.org/opds", username = "u" } })
+    eq(Library.movedServer(), nil, "two catalogs with the title: none offered")
+    Library.save("server", { url = "https://gone.example.org/opds", username = "u" })
+    catalogs({ new })
+    eq(Library.movedServer(), nil, "an older choice without a title: none offered")
+
+    for _i, p in ipairs({ Library.dbPath(new), Library.dbPath(other) }) do os.remove(p) end
+    rmrf(Library.coversDir(new))
+    os.remove(opds_path)
+    Library.save("server", saved_choice)
+    Library.sync, Library.loadShowingProgress, UIManager.show = real_sync, real_load_progress, real_show
+end
