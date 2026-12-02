@@ -15,7 +15,10 @@ its name.
 
 Settings (settings/athenaeum/settings.lua for the folder, shared.lua for
 the rest; see support/settings.lua):
-  server     { url, username } of one of KOReader's OPDS catalogs
+  server     { url, username, title } of one of KOReader's OPDS catalogs:
+             found by its URL (Library.normalUrl) and username; the title
+             is for showing, and for asking about a catalog whose URL
+             changed (Library.movedServer). Older choices have no title.
   folder     library folder (default: KOReader's download folder, else home)
   quick_sync  automatic quick sync, when the file browser opens, on wake-up
              and when Wi-Fi connects (only while Wi-Fi is on): "never" turns
@@ -32,6 +35,7 @@ The password stays in KOReader's OPDS settings and is read from there.
 local DataStorage = require("datastorage")
 local Device = require("device")
 local LuaSettings = require("luasettings")
+local lfs = require("libs/libkoreader-lfs")
 local UIManager = require("ui/uimanager")
 local ffiutil = require("ffi/util")
 local logger = require("logger")
@@ -110,15 +114,58 @@ function Library.opdsServers()
     return out
 end
 
+--- A URL as compared: trimmed, without trailing slashes, its scheme and
+-- host in lower case. Nil for one that isn't a string. (Concordance's
+-- Plugin.normalAddress does the same for its WebDAV server.)
+function Library.normalUrl(url)
+    if type(url) ~= "string" then return nil end
+    local u = url:gsub("^%s+", ""):gsub("%s+$", ""):gsub("/+$", "")
+    local scheme, host, rest = u:match("^(%a[%w+.-]*://)([^/]*)(.*)$")
+    if scheme then
+        local userinfo, h = host:match("^(.*@)(.*)$")
+        u = scheme:lower() .. (userinfo and userinfo .. h:lower() or host:lower()) .. rest
+    end
+    return u
+end
+
+--- Whether an OPDS catalog is the chosen one (a saved choice): the same URL
+-- (Library.normalUrl) and username.
+function Library.isChosen(s, chosen)
+    return type(chosen) == "table" and Library.normalUrl(s.url) == Library.normalUrl(chosen.url)
+        and (s.username or "") == (chosen.username or "")
+end
+
+--- What's saved for a chosen OPDS catalog: its URL as the catalog has it
+-- (the catalog database and covers are named from it), username and title.
+-- Never the password.
+function Library.serverChoice(s)
+    return { url = s.url, username = s.username, title = s.title }
+end
+
 --- The chosen OPDS catalog, with its password, or nil.
 function Library.server()
     local chosen = Library.settings().server
     if type(chosen) ~= "table" then return nil end
     for _i, s in ipairs(Library.opdsServers()) do
-        if s.url == chosen.url and (s.username or "") == (chosen.username or "") then
-            return s
+        if Library.isChosen(s, chosen) then return s end
+    end
+end
+
+--- When no OPDS catalog has the chosen one's URL and username, but exactly
+-- one has its title: that catalog, to ask whether it's the same one at a
+-- new address. Never used without asking. Nil for a choice without a title
+-- (saved by an older version, until it's chosen again).
+function Library.movedServer()
+    local chosen = Library.settings().server
+    if type(chosen) ~= "table" or type(chosen.title) ~= "string" or Library.server() then return nil end
+    local found
+    for _i, s in ipairs(Library.opdsServers()) do
+        if s.title == chosen.title then
+            if found then return nil end
+            found = s
         end
     end
+    return found
 end
 
 function Library.folder()
@@ -140,6 +187,30 @@ end
 
 function Library.coversDir(server)
     return DataStorage:getSettingsDir() .. "/athenaeum/" .. serverKey(server) .. "-covers"
+end
+
+--- Moves the catalog database and covers kept for one catalog (a saved
+-- choice, old) to another's (new: its URL changed), so the same library at
+-- a new address keeps its books and covers. Not while a job runs (it
+-- may have the database open). Returns true, or false and why; a
+-- database already there for new is left alone (nothing is moved).
+function Library.moveCatalog(old, new)
+    if Library.job then return false, "a sync is running" end
+    local from, to = Library.dbPath(old), Library.dbPath(new)
+    if from == to then return true end
+    if lfs.attributes(to, "mode") then return false, "a catalog database is already there" end
+    if lfs.attributes(from, "mode") then
+        local ok, err = os.rename(from, to)
+        if not ok then return false, err end
+        for _i, ext in ipairs({ "-wal", "-shm" }) do
+            if lfs.attributes(from .. ext, "mode") then os.rename(from .. ext, to .. ext) end
+        end
+    end
+    local covers_from, covers_to = Library.coversDir(old), Library.coversDir(new)
+    if lfs.attributes(covers_from, "mode") == "directory" and not lfs.attributes(covers_to, "mode") then
+        os.rename(covers_from, covers_to)
+    end
+    return true
 end
 
 local function openStore(server)
@@ -344,7 +415,6 @@ end
 function Library.booksMoved(moves)
     if type(moves) ~= "table" or #moves == 0 then return end
     Guard.call("history", History.moved, moves)
-    local lfs = require("libs/libkoreader-lfs")
     local ReadCollection = require("readcollection")
     local paths = {}
     for _i, m in ipairs(moves) do

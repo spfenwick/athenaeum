@@ -1,6 +1,26 @@
 # Plan: setup and settings (Athenæum and Concordance)
 
-Written 2026-12-03. Nothing done yet.
+Written 2026-12-03.
+
+- Step 00 done 2026-12-03 (Concordance, branch `server-by-address`): a
+  WebDAV server is kept as `{ type, address, username, name }`, the
+  address normalized (`Plugin.normalAddress`) so every device writes the
+  same file and settings sync sees no conflict; an old `{ name, type }` is
+  filled in at start-up (`Plugin.completeServerChoice`); a server whose
+  address changed is asked about once per session in the file browser
+  (`Plugin.movedServer`, `Concordance:askMovedServer`). Dropbox stays by
+  name: its address is the app's key, not a place. Plugin test: 17 new
+  checks.
+- Step 01 done 2026-12-03 (Athenæum, branch `catalog-moved`):
+  `Library.isChosen` (`Library.normalUrl`), `Library.movedServer`,
+  `Library.moveCatalog` (database, `-wal`/`-shm` and covers; not over
+  another database, not while a job runs), `Library.askMovedServer` from
+  `onFileManagerReady`. The URL is saved as the catalog has it, not
+  normalized: the database and covers are named from it. 18 new checks.
+  **Changed from the plan:** an older choice's title isn't filled in.
+  `shared.lua` is synced, and devices whose catalogs have different
+  titles would each write a different one: a settings sync conflict. An
+  older choice gets a title when it's chosen again (menu or wizard).
 
 Four parts that go together:
 
@@ -346,8 +366,8 @@ should get the same fallback as Concordance, but it needs more work:
 
 - **Save the title.** `server = { url, username, title }`, where `title`
   is the OPDS entry's title (only for display and the fallback). A saved
-  `{ url, username }` gets its title filled in from the matching entry
-  the first time it's found, as Concordance fills in its address.
+  `{ url, username }` gets its title when it's chosen again, not filled
+  in on its own (see the note at the top: a settings sync conflict).
 - **Match** by `url` (normalized the same way as Concordance's address)
   and `username`, as now. When nothing matches and exactly one OPDS
   entry has the saved title, ask. Otherwise it stays "not found".

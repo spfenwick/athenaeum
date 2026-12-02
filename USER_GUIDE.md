@@ -26,7 +26,7 @@ Athenæum keeps the settings that can be the same everywhere in `settings/athena
 /settings/athenaeum/shared.lua
 ```
 
-Sync first from the device whose settings you want to keep. The catalog is shared by its URL and username, so add it to every device's OPDS catalogs with the same URL and username (each device keeps its own password). A device whose OPDS catalog has a different URL or username shows no cloud books: correct it in KOReader's OPDS catalog rather than choosing the catalog again in Athenæum, which would change it on every device.
+Sync first from the device whose settings you want to keep. The catalog is shared by its URL and username, so add it to every device's OPDS catalogs with the same URL and username (each device keeps its own password). A device whose OPDS catalog has a different URL or username shows no cloud books: correct it in KOReader's OPDS catalog rather than choosing the catalog again in Athenæum, which would change it on every device. The catalog's name can differ. If the catalog's address changes (edited in KOReader's OPDS catalog), Athenæum asks whether the catalog with the old name is the one to use, naming both addresses; yes keeps the books and covers already downloaded and runs a full sync. (A catalog chosen with an older version of Athenæum is asked about only once it has been chosen again: those choices didn't keep its name.)
 
 ## Browsing cloud books
 
