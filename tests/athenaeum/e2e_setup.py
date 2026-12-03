@@ -453,6 +453,10 @@ def concordance_only(args, zd, fx, dav_url: str, dav_root: Path, report: dict, c
         welcome = w.wait("Set up", WIZARD_WAIT)
         checks["c_own_wizard"] = "Set up Concordance" in welcome.get("title", "") \
             and "Athenæum" not in welcome.get("title", "").split("\n")[0]
+        # Past Concordance's start-up sync (20 s): with no server chosen yet,
+        # nothing went to the server in Cloud storage.
+        time.sleep(max(0.0, 30 - (time.monotonic() - s.started_at)))
+        checks["c_no_sync_before_chosen"] = not any(dav_root.rglob("*"))
         w.tap("Set up now")
         one = w.wait("Use Home?")
         checks["c_dropbox_left_out"] = bool(one)
@@ -499,7 +503,8 @@ def both(args, zd, fx, catalog_url: str, dav_url: str, dav_root: Path, report: d
         walk_concordance(w, checks, "b")
         ready = w.wait("Ready")
         title = ready.get("title", "")
-        checks["b_summary_both"] = "Catalog: My Library" in title and "Sync server: Home" in title
+        checks["b_summary_both"] = "Catalog: My Library" in title and "Sync server: Home" in title \
+            and "other devices have synced" not in title
         report["both"]["ready_shot"] = s.shot("ready")
         w.tap("Finish")
         st = wait_state(w, lambda r: BOOK["title"] in ((r.get("athenaeum") or {}).get("books") or [])

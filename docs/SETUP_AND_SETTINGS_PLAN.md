@@ -73,9 +73,12 @@ Written 2026-12-03.
   Concordance only (its own wizard, the first sync reaching the server),
   both (one wizard, both saved), and both with neither in place (both none
   screens, Skip; asked again next start; Don't ask again). The harness
-  gained `extra_plugins`. Found: with no server chosen, Concordance's
-  start-up sync goes to the first server in Cloud storage (Plugin.server's
-  fallback) about 20 s after start, while the wizard may still be asking.
+  gained `extra_plugins`. It found Concordance's start-up sync going to
+  the first server in Cloud storage (Plugin.server's fallback with none
+  chosen) while the wizard was still asking. Decided: the fallback is
+  removed; nothing syncs until a server is chosen. An existing user who
+  relied on it sees the wizard, which offers that server with one tap.
+  e2e checks nothing reaches the server before Finish (44 checks).
 
 Four parts that go together:
 
