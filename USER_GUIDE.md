@@ -15,7 +15,7 @@ Downloaded books show the catalog's current title, authors, series and tags, so 
 ## Setting up
 
 1. Add your library's catalog in KOReader's OPDS catalog plugin (with its username and password). With Concordance, add its WebDAV server in Cloud storage too.
-2. Open the file browser: the setup wizard asks for the catalog (checking that it answers) and the library folder, then, with Concordance installed, Concordance's server and what to sync. Nothing is saved until **Finish**, which runs the first sync. Run it again from Athenæum → Catalog → **Set up…**.
+2. Open the file browser: the setup wizard asks for the catalog (checking that it answers as a Calibre-Web or Calibre-Web Automated catalog, and saying what's wrong if not) and the library folder, then, with Concordance installed, Concordance's server and what to sync. Nothing is saved until **Finish**, which runs the first sync. Run it again from Athenæum → Catalog → **Set up…**. Choosing a catalog directly in that menu checks it the same way when Wi-Fi is on.
 
 Setting up another device: copying KOReader's `settings/opds.lua` and `settings/cloudstorage.lua` from a device that's set up (over USB, before the new one's first start) brings the catalog and the server with their passwords, so the wizard has nothing to type.
 

@@ -36,19 +36,30 @@ end
 
 local function catalogName(s) return s.title or s.url end
 
---- In a subprocess: whether the catalog answers with an OPDS feed. A
--- string: "ok", or what went wrong.
-local function checkCatalog(s)
+--- In a subprocess: whether the catalog answers as Calibre-Web (or
+-- Calibre-Web Automated) does, with the alphabetical index of every book a
+-- sync reads. A string: "ok", or what went wrong.
+function Library.checkCatalogTask(s)
     return function()
         local Http = require("athenaeum/catalog/http")
-        local ok, body, err = pcall(Http.get, s, s.url)
-        if not ok then return tostring(body) end
-        if not body then return tostring(err) end
-        if not (body:find("<feed", 1, true) or body:find(":feed", 1, true)) then
+        local Sync = require("athenaeum/catalog/sync")
+        local ok, res, err, kind = pcall(Sync.check, s.url, Http.fetcher(s))
+        if not ok then return tostring(res) end
+        if res then return "ok" end
+        if kind == "not_opds" then
             return _("It answered, but not with an OPDS catalog. Check the catalog's address (for Calibre-Web Automated it ends in /opds).")
+        elseif kind == "not_calibre_web" then
+            return _("It's an OPDS catalog, but not a Calibre-Web or Calibre-Web Automated one: Athenæum needs their catalog, with its alphabetical list of all books. Check the catalog's address (for Calibre-Web Automated it ends in /opds).")
         end
-        return "ok"
+        return tostring(err)
     end
+end
+local checkCatalog = Library.checkCatalogTask
+
+--- Checks s (Library.checkCatalogTask) with a message up, tapping it
+-- cancels; then on_result("ok", what went wrong, or nil if cancelled).
+function Library.checkCatalog(s, on_result)
+    QuickstartCore.test(nil, _("Checking the catalog…"), checkCatalog(s), on_result)
 end
 
 local function openOpds()

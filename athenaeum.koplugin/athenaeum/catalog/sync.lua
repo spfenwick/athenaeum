@@ -74,11 +74,14 @@ function Sync:get(url)
     return body
 end
 
+--- The feed at url, or nil, an error message and what went wrong:
+-- "network" (no answer, or an HTTP error) or "not_opds" (an answer that
+-- isn't an Atom feed).
 function Sync:getFeed(url)
     local body, err = self:get(url)
-    if not body then return nil, err end
+    if not body then return nil, err, "network" end
     local feed, perr = self:timed("parsing", Feed.parse, body)
-    if not feed then return nil, (perr or "can't parse feed") .. ": " .. url end
+    if not feed then return nil, (perr or "can't parse feed") .. ": " .. url, "not_opds" end
     return feed
 end
 
@@ -102,17 +105,29 @@ function Sync:endpoints()
             return self._endpoints
         end
     end
-    local root, err = self:getFeed(self.root)
-    if not root then return nil, err end
+    local e, err = self:discover()
+    if not e then return nil, err end
+    self.store:setMeta("endpoints", table.concat({ e.all, e.new or "", e.series or "", e.stats or "" }, "\n"))
+    self._endpoints = e
+    return e
+end
+
+--- Reads the endpoints from the catalog (the store isn't used). Returns
+-- them, or nil, an error message and what went wrong: "network",
+-- "not_opds", or "not_calibre_web" (an OPDS catalog without Calibre-Web's
+-- alphabetical index of every book, which a sync reads).
+function Sync:discover()
+    local root, err, kind = self:getFeed(self.root)
+    if not root then return nil, err, kind end
     local books = findSection(root, "/books")
     if not books then
-        return nil, "This catalog doesn't look like Calibre-Web: no \"Alphabetical Books\" section."
+        return nil, "This catalog doesn't look like Calibre-Web: no \"Alphabetical Books\" section.", "not_calibre_web"
     end
     local books_url = Sync.resolve(self.root, books.href)
-    local index, ierr = self:getFeed(books_url)
-    if not index then return nil, ierr end
+    local index, ierr, ikind = self:getFeed(books_url)
+    if not index then return nil, ierr, ikind == "not_opds" and "not_calibre_web" or ikind end
     local all = findSection(index, "/letter/00")
-    if not all then return nil, "No \"All\" entry in the alphabetical index." end
+    if not all then return nil, "No \"All\" entry in the alphabetical index.", "not_calibre_web" end
     local e = { all = Sync.resolve(books_url, all.href) }
     local new = findSection(root, "/new")
     e.new = new and Sync.resolve(self.root, new.href)
@@ -126,9 +141,17 @@ function Sync:endpoints()
     -- Calibre-Web's book count, next to the root feed: /opds -> /opds/stats.
     local prefix = books_url:gsub("/books[?#]?.*$", "")
     e.stats = prefix .. "/stats"
-    self.store:setMeta("endpoints", table.concat({ e.all, e.new or "", e.series or "", e.stats or "" }, "\n"))
-    self._endpoints = e
     return e
+end
+
+--- Whether the catalog at root is one Athenæum can sync (Calibre-Web or
+-- Calibre-Web Automated), before it's chosen: true, or nil, an error
+-- message and what went wrong (as Sync:discover). fetch as for Sync.new.
+function Sync.check(root, fetch)
+    -- discover() reads only the catalog: no store needed.
+    local e, err, kind = Sync.new{ store = {}, root = root, fetch = fetch }:discover()
+    if not e then return nil, err, kind end
+    return true
 end
 
 --- Calls on_page(feed) for each page, following "next" links.

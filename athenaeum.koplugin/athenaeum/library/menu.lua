@@ -450,6 +450,37 @@ function Library.askMovedServer()
     })
 end
 
+--- Chooses s as the catalog from the menu: first checks it's a catalog
+-- Athenæum can sync (Library.checkCatalog), and if it isn't, says why and
+-- asks before using it. Offline, it's chosen without the check (the first
+-- sync reports a catalog it can't read). on_chosen() once it's saved.
+function Library.chooseServer(s, touchmenu_instance, on_chosen)
+    local function use()
+        Library.save("server", Library.serverChoice(s))
+        if on_chosen then on_chosen() end
+        Library.loadShowingProgress(touchmenu_instance)
+        Library.sync("quick")
+    end
+    if not require("ui/network/manager"):isConnected() then return use() end
+    Library.checkCatalog(s, function(result)
+        if result == "ok" then return use() end
+        if result == nil then return end -- cancelled
+        local ButtonDialog = require("ui/widget/buttondialog")
+        local dialog
+        dialog = ButtonDialog:new{
+            title = T(_("%1 can't be used as your library's catalog"), s.title or s.url)
+                .. "\n\n" .. result
+                .. "\n\n" .. _("A wrong address, username or password is corrected in KOReader's OPDS catalog."),
+            title_align = "left",
+            buttons = {
+                {{ text = _("Use it anyway"), callback = function() UIManager:close(dialog) use() end }},
+                {{ text = _("Cancel"), callback = function() UIManager:close(dialog) end }},
+            },
+        }
+        UIManager:show(dialog)
+    end)
+end
+
 function Library.serverMenu()
     local items = {}
     local chosen = Library.settings().server
@@ -459,10 +490,9 @@ function Library.serverMenu()
             checked_func = function() return Library.isChosen(s, chosen) end,
             check_callback_closes_menu = true,
             callback = function(touchmenu_instance)
-                Library.save("server", Library.serverChoice(s))
-                chosen = Library.settings().server
-                Library.loadShowingProgress(touchmenu_instance)
-                Library.sync("quick")
+                Library.chooseServer(s, touchmenu_instance, function()
+                    chosen = Library.settings().server
+                end)
             end,
         })
     end

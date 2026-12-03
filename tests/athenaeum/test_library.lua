@@ -919,8 +919,21 @@ do
         wrap = function(_self, fn) fn() end,
         dismissableRunInSubprocess = function(_self, task) return true, task() end,
     }
-    local feed = { body = "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'></feed>" }
-    Http.get = function(s) feed.asked = s return feed.body, feed.err end
+    -- A Calibre-Web catalog (feed.cw), or feed.body and feed.err for every URL.
+    local function navFeed(title, href)
+        return "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'><entry><title>" .. title
+            .. "</title><id>" .. href .. "</id><link rel='subsection' type='application/atom+xml;profile=opds-catalog' href='"
+            .. href .. "'/></entry></feed>"
+    end
+    local feed = { cw = true }
+    Http.get = function(s, url)
+        feed.asked = s
+        if feed.cw then
+            return url:find("/opds/books", 1, true) and navFeed("All", "/opds/books/letter/00")
+                or navFeed("Alphabetical Books", "/opds/books")
+        end
+        return feed.body, feed.err
+    end
     local function dialog()
         for i = #shown, 1, -1 do if shown[i].buttons and shown[i].title then return shown[i] end end
     end
@@ -970,7 +983,14 @@ do
     check(Library.settings().quickstart_done == true and not Library.quickstartNeeded(), "done: not asked again")
     eq(synced[#synced], "quick", "the first sync started")
 
-    -- From the menu: a catalog that doesn't answer as OPDS.
+    -- From the menu: an OPDS catalog that isn't Calibre-Web's.
+    feed.cw, feed.body = false, "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'></feed>"
+    Library.runQuickstart({ from_menu = true })
+    tap("My Library")
+    check(dialog().title:find("not a Calibre-Web or Calibre-Web Automated one", 1, true), "not Calibre-Web: said")
+    check(dialog().title:find("didn't answer as expected", 1, true), "not Calibre-Web: the check failed")
+    tap("Cancel")
+    -- A catalog that doesn't answer as OPDS.
     feed.body = "<html>login</html>"
     Library.runQuickstart({ from_menu = true })
     check(dialog().title:find("Choose your library's catalog", 1, true), "from the menu: no welcome screen")
@@ -1017,7 +1037,7 @@ do
         afterFinish = function(state) c_synced = state.server ~= nil end,
     }
     NetworkMgr.isConnected = function() return true end
-    feed.body, feed.err = "<feed/>", nil
+    feed.cw, feed.err = true, nil
     Library.save("quickstart_done", nil)
     Library.runQuickstart()
     check(dialog().title:find("Set up Athenæum and Concordance", 1, true), "both: one wizard")
@@ -1030,6 +1050,26 @@ do
     tap("Finish")
     check(c_done and c_synced and Library.settings().quickstart_done, "both marked done, Concordance's sync started")
     package.loaded["concordance/quickstart"] = nil
+
+    -- Choosing the catalog in the menu: checked first.
+    Library.save("server", nil)
+    local n_before = #synced
+    feed.cw = true
+    Library.chooseServer(lib)
+    check(Library.isChosen(lib, Library.settings().server) and #synced == n_before + 1,
+        "menu: a Calibre-Web catalog is chosen and synced")
+    Library.save("server", nil)
+    feed.cw, feed.body = false, "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'></feed>"
+    Library.chooseServer(lib)
+    check(dialog().title:find("can't be used as your library's catalog", 1, true)
+        and dialog().title:find("not a Calibre-Web", 1, true), "menu: another OPDS catalog is an error")
+    check(Library.settings().server == nil and #synced == n_before + 1, "menu: not chosen while the error is up")
+    tap("Cancel")
+    check(Library.settings().server == nil, "menu: Cancel keeps no catalog")
+    Library.chooseServer(lib)
+    tap("Use it anyway")
+    check(Library.isChosen(lib, Library.settings().server), "menu: Use it anyway chooses it")
+    feed.cw = true
 
     os.remove(opds_path)
     Library.save("server", saved.server)

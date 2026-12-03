@@ -92,6 +92,38 @@ do
     store:close()
 end
 
+-- Checking a catalog before it's chosen ---------------------------------------------------
+
+do
+    local server = Server.new(makeBooks(2))
+    local fetch = function(url) return server:handle(url) end
+    local ok, err = Sync.check(ORIGIN .. "/opds", fetch)
+    check(ok == true, "a Calibre-Web catalog passes the check: " .. tostring(err))
+
+    local kind
+    ok, err, kind = Sync.check(ORIGIN .. "/opds", function() return nil, "Network error: timeout", "network" end)
+    check(ok == nil and kind == "network" and err == "Network error: timeout", "unreachable: " .. tostring(kind))
+
+    ok, err, kind = Sync.check(ORIGIN .. "/", function() return "<html><body>login</body></html>" end)
+    check(ok == nil and kind == "not_opds" and err, "a web page isn't an OPDS catalog: " .. tostring(kind))
+
+    -- Another OPDS catalog (KOReader's defaults, calibre's content server…).
+    local other = [[<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Popular</title>
+<id>p</id><link rel="subsection" type="application/atom+xml;profile=opds-catalog" href="/ebooks/popular"/></entry></feed>]]
+    ok, err, kind = Sync.check("https://other.test/opds", function() return other end)
+    check(ok == nil and kind == "not_calibre_web", "another OPDS catalog isn't Calibre-Web: " .. tostring(err))
+
+    -- An "Alphabetical Books" section whose index has no "All" entry.
+    local s2 = Server.new(makeBooks(1))
+    ok, err, kind = Sync.check(ORIGIN .. "/opds", function(url)
+        if url:find("/opds/books", 1, true) then
+            return [[<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>]]
+        end
+        return s2:handle(url)
+    end)
+    check(ok == nil and kind == "not_calibre_web", "no \"All\" index: " .. tostring(err))
+end
+
 -- Resolving links --------------------------------------------------------------------
 
 do
