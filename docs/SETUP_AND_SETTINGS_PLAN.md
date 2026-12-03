@@ -21,6 +21,30 @@ Written 2026-12-03.
   `shared.lua` is synced, and devices whose catalogs have different
   titles would each write a different one: a settings sync conflict. An
   older choice gets a title when it's chosen again (menu or wizard).
+- Step 0a done 2026-12-03 (Athenæum `47fce7f`): Catalog (catalogs, then
+  Folder) | Show on covers | Status: synced … (page with Sync now, Full
+  sync, Close) | More (Sync, Covers, Timings) | Updates (version).
+  `updatecore.lua` gains `U.menuEntry` in both plugins.
+- Steps 0b and 0c done 2026-12-03 (Concordance `4e120ae`): Server (servers,
+  then Folder on server) | What to sync: … (Reading statistics;
+  Highlights, notes and bookmarks; Book status, collections and history;
+  Reading position) | Status: synced … (page with Sync now) | Removed
+  highlights waiting | Settings sync | More (Wi-Fi, Troubleshooting) |
+  Updates. Each "what" applies to every sync. `sync_books` follows
+  `auto_annotations` until set; turning highlights off or on leaves book
+  data as it was (it's saved then). In the engine, each stream syncs on
+  its own `enabled()`, and `run.reading` is the reading data side (it was
+  `run.ann`, which now means only highlights ran). When KOReader's
+  Reading statistics is off, its item says statistics won't be synced
+  until it's on (no offer to turn it on).
+- Step 0d done 2026-12-03 (Concordance `2831cb0`): Settings sync → "Start
+  a list of what to sync…" while `sync.txt` is missing or names nothing,
+  with a note to use Sync now instead when other devices already sync
+  settings (a device without a list fetches theirs). **Changed from the
+  plan:** the "Export annotations on book closing" warning isn't a
+  `problems.lua` notice, whose text blames a KOReader or ZenOS update: it's
+  its own message, once per session when a book opens, and a line in
+  Status.
 
 Four parts that go together:
 
