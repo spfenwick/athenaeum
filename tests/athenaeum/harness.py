@@ -173,9 +173,10 @@ def setup(*extensions: str, catalog: bool = False):
 
 
 def stage_runtime(koreader: Path, zenos: Path, driver_plugin: Path, root: Path,
-                  include_plugin: bool = True) -> Path:
+                  include_plugin: bool = True, extra_plugins: tuple[Path, ...] = ()) -> Path:
     """A KOReader runtime under root: KOReader's files linked, ZenOS and the
-    test driver (with DRIVER_EXTENSION) copied, the plugin linked."""
+    test driver (with DRIVER_EXTENSION) copied, the plugin linked, and any
+    extra_plugins (plugin folders, such as concordance.koplugin) linked."""
     runtime = root / "runtime"
     runtime.mkdir()
     for item in koreader.iterdir():
@@ -185,7 +186,7 @@ def stage_runtime(koreader: Path, zenos: Path, driver_plugin: Path, root: Path,
     plugins.mkdir()
     for item in (koreader / "plugins").iterdir():
         if item.name not in ("zenos.koplugin", "zen_ui.koplugin", "zen_ui_test_driver.koplugin",
-                             "athenaeum.koplugin"):
+                             "athenaeum.koplugin", *(p.name for p in extra_plugins)):
             (plugins / item.name).symlink_to(item)
     shutil.copytree(zenos, plugins / "zenos.koplugin",
                     ignore=shutil.ignore_patterns(".git", "spec", "dist", ".luarocks"))
@@ -198,6 +199,8 @@ def stage_runtime(koreader: Path, zenos: Path, driver_plugin: Path, root: Path,
     driver_main.write_text(source.replace(marker, DRIVER_EXTENSION + marker), encoding="utf-8")
     if include_plugin:
         (plugins / "athenaeum.koplugin").symlink_to(PLUGIN)
+    for extra in extra_plugins:
+        (plugins / extra.name).symlink_to(extra.resolve())
     return runtime
 
 
@@ -307,7 +310,7 @@ class Session:
         return write_fixture(self.fixture, self.library, books, self.covers, shared_cover)
 
     def start(self, include_plugin: bool = True, initialize_settings: bool | None = None,
-              env_overrides: dict | None = None) -> None:
+              env_overrides: dict | None = None, extra_plugins: tuple[Path, ...] = ()) -> None:
         """Launches KOReader. initialize_settings: let the driver write its
         default settings (by default only at the first launch); False keeps
         those written by write_server_settings."""
@@ -319,7 +322,7 @@ class Session:
         self.runtime = stage_runtime(
             self.args.koreader, self.args.zenos,
             self.args.zenos / "spec/python/zen_ui_test_driver.koplugin", runtime_root,
-            include_plugin=include_plugin)
+            include_plugin=include_plugin, extra_plugins=extra_plugins)
         self.socket = self.tmp / f"driver{self.launches}.sock"
         self.started_at = time.monotonic()
         extra = {"env_overrides": env_overrides} if env_overrides else {}
