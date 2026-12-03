@@ -153,10 +153,12 @@ local function status(path)
 end
 
 -- The cover badge's icon (athenaeum/zenos/badge.lua decides which badge a path gets).
+-- name: the kind, so a ZenOS icon pack can replace the icon with its
+-- "athenaeum.badge.<kind>.svg" (ZenOS versions without that ignore it).
 local function badge(path)
     local Badge = require("athenaeum/zenos/badge")
     local kind = Badge.kind(path)
-    return kind and { icon = Badge.icon(kind) } or nil
+    return kind and { icon = Badge.icon(kind), name = kind } or nil
 end
 
 -- Books read elsewhere waiting to go into the history (see ZenSource.history).

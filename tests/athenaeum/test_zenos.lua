@@ -880,6 +880,7 @@ do
     Badge.isCloud = function(path) return path == "/lib/Ann, Bo - Cloud One.epub" end
     local given = source.badge("/lib/Ann, Bo - Cloud One.epub")
     check(type(given) == "table" and given.icon == Badge.icon("cloud"), "cloud book: cloud badge")
+    eq(given and given.name, "cloud", "cloud badge named for icon packs")
     eq(source.badge("/lib/a.epub"), nil, "other books: no badge")
     Badge.cloud_enabled = false
     eq(source.badge("/lib/Ann, Bo - Cloud One.epub"), nil, "badge setting off: no badge")

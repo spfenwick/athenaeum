@@ -10,6 +10,9 @@ Cover badges, in a circle on the bottom-right corner of the cover:
 ZenOS paints them: the book source's badge(path) (see
 athenaeum/zenos/zenos_source.lua) gives Badge.icon(Badge.kind(path)), and ZenOS
 draws that icon in its badge colours wherever it draws the book's cover.
+The badge is named by its kind, so a ZenOS icon pack can replace its icon:
+athenaeum.badge.cloud.svg, athenaeum.badge.local.svg,
+athenaeum.badge.noncloud.svg.
 Views ZenOS doesn't draw (KOReader's plain list, its own lists) show no
 badge.
 ]]
