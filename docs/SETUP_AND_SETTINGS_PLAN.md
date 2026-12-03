@@ -65,7 +65,17 @@ Written 2026-12-03.
   ZenOS may draw over it. "Set up…" heads Catalog's and Server's submenus
   (that plugin's steps only, no welcome screen). Tests: 24 checks in the
   emulator suite, 26 in Concordance's settings test.
-- Step 5 (e2e in the emulator with ZenOS) not done yet.
+- Step 5 done 2026-12-03: `tests/athenaeum/e2e_setup.py`, 43 checks, in
+  the emulator with ZenOS against a Calibre-Web stand-in it serves and
+  `rclone serve webdav`: Athenæum only (none screen, Open OPDS catalog,
+  Look again, check, Finish, the first sync listing the book; then an
+  existing user: no wizard), a wrong password, offline from the menu,
+  Concordance only (its own wizard, the first sync reaching the server),
+  both (one wizard, both saved), and both with neither in place (both none
+  screens, Skip; asked again next start; Don't ask again). The harness
+  gained `extra_plugins`. Found: with no server chosen, Concordance's
+  start-up sync goes to the first server in Cloud storage (Plugin.server's
+  fallback) about 20 s after start, while the wizard may still be asking.
 
 Four parts that go together:
 
