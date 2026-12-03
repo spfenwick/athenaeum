@@ -433,12 +433,12 @@ def walk_concordance(w: Wizard, checks: dict, prefix: str) -> None:
     checks[f"{prefix}_server_checked_then_folder"] = bool(folder)
     w.tap("Use this folder")
     what = w.wait("What to sync")
-    # Ticked: all but reading position, which is off until turned on.
+    # Ticked: all four, reading position too.
     ticks = {b["text"][2:]: b["text"].startswith("☑") for b in what.get("buttons") or []
              if b["text"][:1] in "☑☐"}
     checks[f"{prefix}_what_to_sync_defaults"] = ticks == {
         "Reading statistics": True, "Highlights, notes and bookmarks": True,
-        "Book status, collections and history": True, "Reading position": False}
+        "Book status, collections and history": True, "Reading position": True}
     w.tap("Next")
 
 
