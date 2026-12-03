@@ -31,6 +31,7 @@ local PREFETCH_COVERS = 300          -- covers a batch after each sync, newest f
 local PREFETCH_SECONDS = 180        -- (a batch, also for "Download missing covers")
 local MAX_CRASHES = 3               -- cover jobs dying in a row before giving up
 local CHECK_DELAY = 3                -- s after the file browser opens: let it draw first
+local QUICKSTART_DELAY = 4           -- s: after the plugins (Concordance's steps) are set up
 local FULL_SYNC_DELAY = 120         -- s before an automatic full sync that's only due by time (see deferFullSync)
 local FULL_SYNC_RETRY = 30          -- s to wait when another job is still running then
 
@@ -169,7 +170,7 @@ function Library.sync(mode, quiet, opts)
     if not server then
         if not quiet then
             UIManager:show(require("ui/widget/infomessage"):new{
-                text = _("Choose your library's OPDS catalog first: Athenæum → Catalog."),
+                text = _("Choose your library's OPDS catalog first: Athenæum → Catalog → Set up…"),
             })
         end
         return false
@@ -414,6 +415,8 @@ function Library.onFileManagerReady()
     end
     -- The chosen catalog's URL changed: ask, once the browser is drawn.
     if not server then UIManager:scheduleIn(CHECK_DELAY, Guard.task("jobs", Library.askMovedServer)) end
+    -- The setup wizard, if Athenæum or Concordance needs setting up (it checks).
+    UIManager:scheduleIn(QUICKSTART_DELAY, Guard.task("jobs", Library.maybeQuickstart))
     Timing.record(reopened and "startup: plugin (reopened)" or "startup: plugin", Timing.since(t_start),
         reopened and "catalog already loaded" or "catalog load")
 end

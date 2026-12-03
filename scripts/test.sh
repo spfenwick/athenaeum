@@ -26,4 +26,10 @@ else
     echo "luacheck isn't installed: lint skipped (CI runs it)." >&2
 fi
 "$lua_bin" tests/test_updatecore.lua
+# The setup wizard's core is the same file in Athenæum and Concordance:
+# compared when the other repository is checked out beside this one.
+if [ -f "../concordance/concordance.koplugin/concordance/quickstartcore.lua" ]; then
+    cmp -s "athenaeum.koplugin/athenaeum/support/quickstartcore.lua" "../concordance/concordance.koplugin/concordance/quickstartcore.lua" \
+        || { echo "quickstartcore.lua differs from ../concordance/concordance.koplugin/concordance/quickstartcore.lua" >&2; exit 1; }
+fi
 "$lua_bin" tests/test_athenaeum_settings.lua

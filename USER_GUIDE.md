@@ -14,9 +14,15 @@ Downloaded books show the catalog's current title, authors, series and tags, so 
 
 ## Setting up
 
-1. Add your library's catalog in KOReader's OPDS catalog plugin (with its username and password).
-2. Athenæum → **Catalog**: choose it. This runs a full sync.
-3. Athenæum → Catalog → **Folder**: where cloud books are listed and downloaded to. It defaults to KOReader's download folder. Books already in this folder (not its subfolders) are recognised as catalog books, so they aren't listed twice.
+1. Add your library's catalog in KOReader's OPDS catalog plugin (with its username and password). With Concordance, add its WebDAV server in Cloud storage too.
+2. Open the file browser: the setup wizard asks for the catalog (checking that it answers) and the library folder, then, with Concordance installed, Concordance's server and what to sync. Nothing is saved until **Finish**, which runs the first sync. Run it again from Athenæum → Catalog → **Set up…**.
+
+Setting up another device: copying KOReader's `settings/opds.lua` and `settings/cloudstorage.lua` from a device that's set up (over USB, before the new one's first start) brings the catalog and the server with their passwords, so the wizard has nothing to type.
+
+Without the wizard:
+
+1. Athenæum → **Catalog**: choose it. This runs a full sync.
+2. Athenæum → Catalog → **Folder**: where cloud books are listed and downloaded to. It defaults to KOReader's download folder. Books already in this folder (not its subfolders) are recognised as catalog books, so they aren't listed twice.
 
 ## Same settings on every device
 
@@ -60,7 +66,7 @@ Automatic quick syncs can be turned off (More → Sync → **Check for new books
 
 | Item | What it does |
 | --- | --- |
-| Catalog: *name* | Choose the catalog from KOReader's OPDS catalogs, and the library **Folder** |
+| Catalog: *name* | **Set up…** (the setup wizard), the catalog from KOReader's OPDS catalogs, and the library **Folder** |
 | Show on covers | **Cloud books**: cloud badge on cloud-only books (on). **Books on this device**: check mark on downloaded catalog books (off). **Books not in the catalog**: crossed-out cloud on folder books missing from the catalog (off) |
 | Status: synced … | When it last synced, or what's wrong. Opens the Status page (catalog, folder, book and cover counts, last syncs, any problems) with **Sync now** and **Full sync** |
 | More → Sync | **Check for new books automatically**, and how often a **Full sync** runs |

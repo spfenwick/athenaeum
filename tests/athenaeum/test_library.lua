@@ -884,3 +884,159 @@ do
     Library.save("server", saved_choice)
     Library.sync, Library.loadShowingProgress, UIManager.show = real_sync, real_load_progress, real_show
 end
+
+-- The setup wizard (library/quickstart.lua, support/quickstartcore.lua) ---------------
+
+do
+    local Library = require("athenaeum/library")
+    local DataStorage = require("datastorage")
+    local LuaSettings = require("luasettings")
+    local UIManager = require("ui/uimanager")
+    local NetworkMgr = require("ui/network/manager")
+    local Http = require("athenaeum/catalog/http")
+    local opds_path = DataStorage:getSettingsDir() .. "/opds.lua"
+    local function catalogs(list)
+        local s = LuaSettings:open(opds_path)
+        s:saveSetting("servers", list)
+        s:flush()
+    end
+    local shown, events, synced = {}, {}, {}
+    local real = {
+        show = UIManager.show, close = UIManager.close, broadcast = UIManager.broadcastEvent,
+        connected = NetworkMgr.isConnected, get = Http.get, sync = Library.sync,
+        load_progress = Library.loadShowingProgress, load = Library.load,
+        trapper = package.loaded["ui/trapper"],
+    }
+    UIManager.show = function(_self, w) table.insert(shown, w) end
+    UIManager.close = function() end
+    UIManager.broadcastEvent = function(_self, ev) table.insert(events, ev.handler or ev.name) end
+    NetworkMgr.isConnected = function() return true end
+    Library.sync = function(mode) table.insert(synced, mode) end
+    Library.loadShowingProgress = function() end
+    Library.load = function() end
+    -- The check runs in this process (Trapper runs it in a subprocess on a device).
+    package.loaded["ui/trapper"] = {
+        wrap = function(_self, fn) fn() end,
+        dismissableRunInSubprocess = function(_self, task) return true, task() end,
+    }
+    local feed = { body = "<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'></feed>" }
+    Http.get = function(s) feed.asked = s return feed.body, feed.err end
+    local function dialog()
+        for i = #shown, 1, -1 do if shown[i].buttons and shown[i].title then return shown[i] end end
+    end
+    local function tap(label)
+        local d = dialog()
+        for _i, row in ipairs(d.buttons) do
+            for _j, b in ipairs(row) do
+                if b.text:find(label, 1, true) then b.callback() return end
+            end
+        end
+        error("no button " .. label .. " on: " .. tostring(d.title))
+    end
+    local saved = { server = Library.settings().server, folder = Library.settings().folder,
+                    done = Library.settings().quickstart_done }
+    Library.save("server", nil)
+    Library.save("quickstart_done", nil)
+    check(Library.quickstartNeeded(), "no catalog chosen: the wizard is needed")
+
+    -- Only KOReader's default catalogs: where to add one.
+    catalogs({ { title = "Project Gutenberg", url = "https://m.gutenberg.org/ebooks.opds/?format=opds" } })
+    Library.runQuickstart()
+    check(dialog().title:find("Set up Athenæum", 1, true), "welcome screen")
+    tap("Set up now")
+    check(dialog().title:find("Add your library's catalog in KOReader's OPDS catalog first", 1, true),
+        "only default catalogs: where to add one")
+    tap("Open OPDS catalog")
+    check(events[#events] == "onShowOPDSCatalog" or events[#events] == "ShowOPDSCatalog", "opens the OPDS catalog")
+
+    -- Two catalogs: the one with a username first; checked, then the folder.
+    local lib = { title = "My Library", url = "https://books.example.com/opds", username = "me", password = "pw" }
+    catalogs({ { title = "Open", url = "https://open.example.org/opds" }, lib,
+               { title = "Project Gutenberg", url = "https://m.gutenberg.org/ebooks.opds/?format=opds" } })
+    local listed = Library.quickstartCatalogs()
+    check(#listed == 2 and listed[1].title == "My Library", "defaults left out, a catalog with a username first")
+    tap("Look again")
+    check(dialog().title:find("Choose your library's catalog", 1, true), "two catalogs: a choice")
+    tap("My Library")
+    check(feed.asked and feed.asked.url == lib.url, "the chosen catalog checked")
+    check(dialog().title:find("Library folder", 1, true), "then the library folder")
+    tap("Use this folder")
+    check(dialog().title:find("Catalog: My Library", 1, true) and not dialog().title:find("not checked", 1, true),
+        "summary before Finish")
+    check(Library.settings().server == nil, "nothing saved before Finish")
+    tap("Finish")
+    check(Library.isChosen(lib, Library.settings().server) and Library.settings().server.title == "My Library"
+        and Library.settings().server.password == nil, "Finish: the catalog saved, no password")
+    check(Library.settings().quickstart_done == true and not Library.quickstartNeeded(), "done: not asked again")
+    eq(synced[#synced], "quick", "the first sync started")
+
+    -- From the menu: a catalog that doesn't answer as OPDS.
+    feed.body = "<html>login</html>"
+    Library.runQuickstart({ from_menu = true })
+    check(dialog().title:find("Choose your library's catalog", 1, true), "from the menu: no welcome screen")
+    tap("My Library")
+    check(dialog().title:find("not with an OPDS catalog", 1, true), "not an OPDS feed: said")
+    tap("Use it anyway")
+    tap("Use this folder")
+    check(dialog().title:find("(not checked)", 1, true), "summary says it wasn't checked")
+    tap("Cancel")
+    -- A refused login.
+    feed.body, feed.err = nil, "The server refused the user name or password (401)."
+    Library.runQuickstart({ from_menu = true })
+    tap("My Library")
+    check(dialog().title:find("refused the user name or password", 1, true), "a refused login is said")
+    tap("Cancel")
+    -- Offline.
+    NetworkMgr.isConnected = function() return false end
+    Library.runQuickstart({ from_menu = true })
+    tap("My Library")
+    check(dialog().title:find("Not connected", 1, true), "offline: asked")
+    tap("Cancel")
+    -- Skipping the catalog: nothing saved for it, and no sync.
+    Library.save("server", nil)
+    catalogs({ lib })
+    local n_synced = #synced
+    Library.runQuickstart({ from_menu = true })
+    check(dialog().title:find("Use My Library?", 1, true), "one catalog: offered with one tap")
+    tap("Skip")
+    tap("Use this folder")
+    tap("Finish")
+    check(Library.settings().server == nil and #synced == n_synced, "catalog skipped: nothing saved, no sync")
+
+    -- Concordance's steps after Athenæum's, when it's installed and needs them.
+    local c_done, c_synced = false, false
+    package.loaded["concordance/quickstart"] = {
+        needed = function() return not c_done end,
+        markDone = function() c_done = true end,
+        steps = function()
+            return {{ id = "concordance_server", show = function(W, state)
+                W:screen{ heading = "Sync server", text = "", choices = {
+                    { text = "Use Home", callback = function() state.server = { name = "Home" } W:next() end } } }
+            end, summary = function(state) return state.server and "Sync server: Home" end }}
+        end,
+        afterFinish = function(state) c_synced = state.server ~= nil end,
+    }
+    NetworkMgr.isConnected = function() return true end
+    feed.body, feed.err = "<feed/>", nil
+    Library.save("quickstart_done", nil)
+    Library.runQuickstart()
+    check(dialog().title:find("Set up Athenæum and Concordance", 1, true), "both: one wizard")
+    tap("Set up now")
+    tap("Use it")
+    tap("Use this folder")
+    check(dialog().title:find("Sync server", 1, true), "Concordance's steps after Athenæum's")
+    tap("Use Home")
+    check(dialog().title:find("Sync server: Home", 1, true), "both in the summary")
+    tap("Finish")
+    check(c_done and c_synced and Library.settings().quickstart_done, "both marked done, Concordance's sync started")
+    package.loaded["concordance/quickstart"] = nil
+
+    os.remove(opds_path)
+    Library.save("server", saved.server)
+    Library.save("folder", saved.folder)
+    Library.save("quickstart_done", saved.done)
+    UIManager.show, UIManager.close, UIManager.broadcastEvent = real.show, real.close, real.broadcast
+    NetworkMgr.isConnected, Http.get, Library.sync = real.connected, real.get, real.sync
+    Library.loadShowingProgress, Library.load = real.load_progress, real.load
+    package.loaded["ui/trapper"] = real.trapper
+end

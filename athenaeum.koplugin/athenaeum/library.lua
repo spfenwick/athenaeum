@@ -10,6 +10,7 @@ functions to this table (and loaded by this one, never on its own):
   metadata.lua     downloaded books shown with the catalog's metadata
   menu.lua         the Tools menu, the Status page, the details sheet's
                    buttons
+  quickstart.lua   the setup wizard's steps, and when it runs
 Concordance finds this module as package.loaded["athenaeum/library"]: keep
 its name.
 
@@ -745,6 +746,7 @@ require("athenaeum/library/jobs")
 require("athenaeum/library/concordance")
 require("athenaeum/library/metadata")
 require("athenaeum/library/menu")
+require("athenaeum/library/quickstart")
 
 -- How the other modules reach the library: they're given these hooks
 -- rather than requiring it.
