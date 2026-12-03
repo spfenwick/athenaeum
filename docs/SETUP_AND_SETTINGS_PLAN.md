@@ -45,6 +45,27 @@ Written 2026-12-03.
   `problems.lua` notice, whose text blames a KOReader or ZenOS update: it's
   its own message, once per session when a book opens, and a line in
   Status.
+- Steps 1–4 and 6 done 2026-12-03, first version: the wizard core
+  (`support/quickstartcore.lua` here, `concordance/quickstartcore.lua`,
+  the same file; `scripts/test.sh` in each compares them when the other
+  repository is beside it), Athenæum's steps (`library/quickstart.lua`:
+  catalog, library folder) and Concordance's (`concordance/quickstart.lua`:
+  WebDAV server, folder on it, what to sync). Catalogs and servers are only
+  read: with none, the step says where to add one, with Open OPDS catalog /
+  Open Cloud storage and Look again. The checks run with Trapper in a
+  subprocess (an OPDS feed; a WebDAV PROPFIND of the folder: "other devices
+  have synced there", or not there yet, which the first sync creates). A
+  failed check offers Try again, Open…, or Use it anyway; offline, Connect
+  and check or Use it without checking (marked "(not checked)"). A step can
+  `skip` when reached (Concordance's folder and what to sync, without a
+  server chosen). Athenæum's `onFileManagerReady` runs it 4 s after start
+  if Athenæum or Concordance needs it; Concordance's own `init` 5 s after,
+  only without Athenæum's module loaded. Both wait (up to 30 s) while a
+  modal widget is up, rather than requiring the file browser to be on top:
+  ZenOS may draw over it. "Set up…" heads Catalog's and Server's submenus
+  (that plugin's steps only, no welcome screen). Tests: 24 checks in the
+  emulator suite, 26 in Concordance's settings test.
+- Step 5 (e2e in the emulator with ZenOS) not done yet.
 
 Four parts that go together:
 

@@ -244,7 +244,16 @@ end
 --- The catalog row's submenu: the OPDS catalogs to choose from, then the
 -- library folder.
 function Library.catalogMenu()
-    local items = Library.serverMenu()
+    local items = {{
+        text = _("Set up…"),
+        help_text = _("Choose the catalog and the library folder, step by step, checking the catalog answers."),
+        callback = function(touchmenu_instance)
+            if touchmenu_instance then touchmenu_instance:closeMenu() end
+            Library.runQuickstart({ from_menu = true })
+        end,
+        separator = true,
+    }}
+    for _i, item in ipairs(Library.serverMenu()) do table.insert(items, item) end
     items[#items].separator = true
     table.insert(items, {
         text_func = function() return T(_("Folder: %1"), Library.folder() or "?") end,
