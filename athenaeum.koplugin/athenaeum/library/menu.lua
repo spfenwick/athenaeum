@@ -22,7 +22,7 @@ local FULL_SYNC_MODES = { "daily", "weekly", "never" }
 local BADGE_TEXT = {
     badge_cloud = { _("Cloud books"),
         _("A cloud on the cover of books that are only in your online library.") },
-    badge_local = { _("Books on this device"),
+    badge_downloaded = { _("Books on this device"),
         _("A check mark on the cover of downloaded books that are in your online library.") },
     badge_noncloud = { _("Books not in the catalog"),
         _("A crossed-out cloud on the cover of books in the library folder that aren't in your online library. Books in other folders aren't checked.") },

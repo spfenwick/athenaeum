@@ -1,4 +1,4 @@
-"""On-device badge and search, end to end at a Kobo Forma's screen size.
+"""Downloaded badge and search, end to end at a Kobo Forma's screen size.
 
 Downloads one small book by an author with several books in the catalog,
 then checks: the badge on its cover (grid and list), and file search for
@@ -42,7 +42,7 @@ EXTRA = """
         local n = 0
         for _p in pairs(Library.on_device) do n = n + 1 end
         return { ok = true, on_device = n, this = Library.on_device[params.path] == true,
-            enabled = Badge.local_enabled, kind = Badge.kind(params.path) or false }
+            enabled = Badge.downloaded_enabled, kind = Badge.kind(params.path) or false }
     end
     if kind == "cl_search" then
         local FileManager = require("apps/filemanager/filemanager")
@@ -112,7 +112,7 @@ def main() -> int:
 
     s = harness.Session(args, zd, fx, "badge")
     try:
-        harness.write_server_settings(s, harness.server_from_env(), badge_local=True)
+        harness.write_server_settings(s, harness.server_from_env(), badge_downloaded=True)
         s.start(initialize_settings=False, env_overrides=e2e_covers.FORMA)
         harness.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(
             s.cmd("athenaeum_visible")), 300, "first sync")
@@ -168,7 +168,7 @@ def main() -> int:
     other_found = report.get("search_other") or {}
     checks = {
         "downloaded": bool(report.get("file")),
-        "badge_on_the_download": badge.get("this") is True and badge.get("kind") == "local",
+        "badge_on_the_download": badge.get("this") is True and badge.get("kind") == "downloaded",
         "shown_in_grid": (report.get("mosaic_image") or {}).get("ok") is True,
         "shown_in_list": (report.get("list_image_meta") or {}).get("ok") is True,
         "author_search_local_and_cloud": found.get("local", 0) >= 1 and found.get("cloud", 0) >= 1,

@@ -27,7 +27,8 @@ the rest; see support/settings.lua):
   full_sync  scheduled full sync: "daily", "weekly" (default) or "never"; a
              quick sync that finds the book count changed runs one anyway
   badge_cloud  cloud badge on cloud-only books (default true)
-  badge_local  on-device badge on local catalog books (default false)
+  badge_downloaded  badge on downloaded catalog books (default false; was
+             badge_local, renamed when the settings are opened)
   badge_noncloud  badge on books in the folder not in the catalog (default false)
 
 The password stays in KOReader's OPDS settings and is read from there.
@@ -79,7 +80,7 @@ Library.settings, Library.save = Settings.all, Settings.save
 -- are in library/menu.lua.
 Library.BADGES = {
     { key = "badge_cloud", switch = "cloud_enabled", default = true },
-    { key = "badge_local", switch = "local_enabled", default = false },
+    { key = "badge_downloaded", switch = "downloaded_enabled", default = false },
     { key = "badge_noncloud", switch = "noncloud_enabled", default = false },
 }
 
@@ -766,7 +767,7 @@ Covers.on_arrived = function(books)
     end
     if #paths > 0 then ZenSource.changed(paths) end
 end
-Badge.isOnDevice = function(path) return Library.on_device[path] == true end
+Badge.isDownloaded = function(path) return Library.on_device[path] == true end
 Badge.isNonCloud = function(path) return Library.not_in_catalog[path] == true end
 Badge.isCloud = function(path) return Virtual.by_path[path] ~= nil end
 ZenSource.state = Library.zenosState

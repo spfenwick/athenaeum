@@ -12,21 +12,21 @@ local check, eq, rmrf, mkdir = T.check, T.eq, T.rmrf, T.mkdir
 do
     local Badge = require("athenaeum/zenos/badge")
     -- The library's (set when it's loaded), put back at the end.
-    local real_on_device, real_cloud, real_non_cloud = Badge.isOnDevice, Badge.isCloud, Badge.isNonCloud
-    Badge.isOnDevice = function(path) return path == "/lib/local.epub" end
+    local real_downloaded, real_cloud, real_non_cloud = Badge.isDownloaded, Badge.isCloud, Badge.isNonCloud
+    Badge.isDownloaded = function(path) return path == "/lib/local.epub" end
     Badge.isCloud = function(path) return path == "/lib/cloud-x.epub" end
-    check(Badge.cloud_enabled and not Badge.local_enabled, "defaults: cloud badge on, local badge off")
+    check(Badge.cloud_enabled and not Badge.downloaded_enabled, "defaults: cloud badge on, downloaded badge off")
 
     -- Kinds, and their icons (ZenOS paints them on covers).
     check(Badge.kind("/lib/cloud-x.epub") == "cloud" and Badge.kind("/lib/local.epub") == nil, "badge kinds")
-    Badge.local_enabled = true
-    check(Badge.kind("/lib/local.epub") == "local", "local badge kind")
-    Badge.local_enabled = false
-    for _i, kind in ipairs({ "cloud", "local", "noncloud" }) do
+    Badge.downloaded_enabled = true
+    check(Badge.kind("/lib/local.epub") == "downloaded", "downloaded badge kind")
+    Badge.downloaded_enabled = false
+    for _i, kind in ipairs({ "cloud", "downloaded", "noncloud" }) do
         local icon = Badge.icon(kind)
         check(icon:match("%.svg$") and lfs.attributes(icon, "mode") == "file", "icon file for " .. kind)
     end
-    check(Badge.icon("cloud") ~= Badge.icon("local"), "own icon for each kind")
+    check(Badge.icon("cloud") ~= Badge.icon("downloaded"), "own icon for each kind")
     Badge.cloud_enabled = false
     check(Badge.kind("/lib/cloud-x.epub") == nil, "cloud badge can be turned off")
     Badge.cloud_enabled = true
@@ -44,8 +44,8 @@ do
     check(Badge.cloudState == nil, "no reading status for the cloud badge")
     check(Badge.icon(Badge.kind("/lib/cloud-x.epub")) == Badge.icon("cloud"), "plain cloud icon")
 
-    Badge.noncloud_enabled, Badge.local_enabled, Badge.cloud_enabled = false, false, true
-    Badge.isOnDevice, Badge.isCloud, Badge.isNonCloud = real_on_device, real_cloud, real_non_cloud
+    Badge.noncloud_enabled, Badge.downloaded_enabled, Badge.cloud_enabled = false, false, true
+    Badge.isDownloaded, Badge.isCloud, Badge.isNonCloud = real_downloaded, real_cloud, real_non_cloud
 end
 
 -- Cloud books in the reading history --------------------------------------------------
@@ -880,6 +880,7 @@ do
     Badge.isCloud = function(path) return path == "/lib/Ann, Bo - Cloud One.epub" end
     local given = source.badge("/lib/Ann, Bo - Cloud One.epub")
     check(type(given) == "table" and given.icon == Badge.icon("cloud"), "cloud book: cloud badge")
+    eq(given.name, "cloud", "cloud badge: named by its kind for icon packs")
     eq(source.badge("/lib/a.epub"), nil, "other books: no badge")
     Badge.cloud_enabled = false
     eq(source.badge("/lib/Ann, Bo - Cloud One.epub"), nil, "badge setting off: no badge")

@@ -267,11 +267,11 @@ do
     os.remove(Settings.sharedPath())
     Settings.reset()
     Library.save("folder", "/books")
-    Library.save("badge_local", true)
+    Library.save("badge_downloaded", true)
     Updater.setMode("off")
     check(lfs.attributes(Settings.path(), "mode") == "file", "settings file written: " .. Settings.path())
     Settings.reset()
-    eq(Library.settings().badge_local, true, "saved setting read back from the file")
+    eq(Library.settings().badge_downloaded, true, "saved setting read back from the file")
     eq(Library.settings().folder, "/books", "folder read back from the file")
     eq(Updater.getMode(), "off", "updater mode read back from the file")
 

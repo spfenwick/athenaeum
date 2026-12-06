@@ -9,7 +9,7 @@ common/book_sources.lua, which the plugin requires). ZenOS then shows them:
   suggestions), via open() and showContextMenu(): ZenOS asks the sources
   in its filemanagerutil.openFile and FileChooser:showFileDialog wrappers,
   and cancels its opening banner when a source opens a book
-  cover badges (cloud, on this device, not in the catalog) on every cover
+  cover badges (cloud, downloaded, not in the catalog) on every cover
   ZenOS draws, via badge(): ZenOS paints the icon (athenaeum/zenos/badge.lua)
   covers and metadata everywhere, via bookInfo(), answered inside ZenOS's
   own cover caches (changed(paths) drops their entries when a cover
@@ -152,11 +152,12 @@ local function status(path)
               percent_finished = state.percent_finished } or nil
 end
 
--- The cover badge's icon (athenaeum/zenos/badge.lua decides which badge a path gets).
+-- The cover badge's icon, named by its kind for icon packs
+-- (athenaeum/zenos/badge.lua decides which badge a path gets).
 local function badge(path)
     local Badge = require("athenaeum/zenos/badge")
     local kind = Badge.kind(path)
-    return kind and { icon = Badge.icon(kind) } or nil
+    return kind and { icon = Badge.icon(kind), name = kind } or nil
 end
 
 -- Books read elsewhere waiting to go into the history (see ZenSource.history).

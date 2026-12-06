@@ -24,7 +24,7 @@ Settings.UPDATES_KEY = "updates"
 
 --- The keys kept in shared.lua. Everything else is this device's own.
 Settings.SHARED = {
-    server = true, badge_cloud = true, badge_local = true, badge_noncloud = true,
+    server = true, badge_cloud = true, badge_downloaded = true, badge_noncloud = true,
     quick_sync = true, full_sync = true,
 }
 
@@ -47,6 +47,14 @@ local function open()
     util.makePath(dir())
     store = LuaSettings:open(Settings.path())
     shared = LuaSettings:open(Settings.sharedPath())
+    -- badge_downloaded used to be badge_local.
+    if shared.data.badge_local ~= nil then
+        if shared.data.badge_downloaded == nil then
+            shared:saveSetting("badge_downloaded", shared.data.badge_local)
+        end
+        shared:delSetting("badge_local")
+        shared:flush()
+    end
 end
 
 --- This device's settings file (a LuaSettings), opened once. The updater

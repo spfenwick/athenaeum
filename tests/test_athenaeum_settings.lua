@@ -127,6 +127,23 @@ Settings.save("folder", "/here")
 eq(Settings.all().folder, "/here", "folder only read from this device's file")
 eq(Settings.all().badge_noncloud, true, "shared key read")
 
+-- badge_local (the downloaded badge's old name) becomes badge_downloaded.
+clean()
+do
+    local sh = LuaSettings:open(Settings.sharedPath())
+    sh.data = { badge_local = true }
+    sh:flush()
+end
+eq(Settings.all().badge_downloaded, true, "badge_local read as badge_downloaded")
+eq(file(Settings.sharedPath()).badge_local, nil, "badge_local renamed in the file")
+clean()
+do
+    local sh = LuaSettings:open(Settings.sharedPath())
+    sh.data = { badge_local = true, badge_downloaded = false }
+    sh:flush()
+end
+eq(Settings.all().badge_downloaded, false, "badge_downloaded wins over badge_local")
+
 clean()
 lfs.rmdir(root .. "/athenaeum")
 lfs.rmdir(root)
