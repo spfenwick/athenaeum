@@ -1,7 +1,7 @@
 --[[
 Keeps KOReader working if KOReader, CoverBrowser or ZenOS change under the
-plugin. The plugin needs ZenOS with book sources (common/book_sources.lua):
-without it, the library doesn't start.
+plugin. The plugin needs ZenOS (Guard.ZENOS_VERSION or later, for its
+common/book_sources.lua): without it, the library doesn't start.
 
 Guard.hook(feature, target, name, fn, label, fallback)
     replaces target[name] with fn(orig, ...). If fn throws, the original
@@ -44,6 +44,7 @@ Features:
 local logger = require("logger")
 
 local Guard = {
+    ZENOS_VERSION = "4.5.0", -- the oldest ZenOS the plugin works with
     failed = {},     -- feature -> error message (turned off after an error)
     unavailable = {},-- feature -> list of problems (failed the startup check)
     on_failure = {}, -- feature -> function(), called once when it's turned off
@@ -210,6 +211,29 @@ local function requires(feature, modname, functions)
     return mod
 end
 
+--- The installed ZenOS's version (from its _meta.lua), or nil.
+local function zenosVersion()
+    local ok_root, root = pcall(require, "common/plugin_root")
+    if not ok_root or type(root) ~= "string" then return nil end
+    local ok, meta = pcall(dofile, root .. "/_meta.lua")
+    return ok and type(meta) == "table" and type(meta.version) == "string" and meta.version or nil
+end
+
+--- true if version is at least minimum. A prerelease ("4.5.0-beta1") counts
+-- as its release: the checks of ZenOS's functions catch one that's too early.
+local function atLeast(version, minimum)
+    local function parse(v)
+        local major, minor, patch = (v or ""):match("^v?(%d+)%.(%d+)%.(%d+)")
+        return { tonumber(major), tonumber(minor), tonumber(patch) }
+    end
+    local have, need = parse(version), parse(minimum)
+    if not have[1] then return false end
+    for i = 1, 3 do
+        if have[i] ~= need[i] then return have[i] > need[i] end
+    end
+    return true
+end
+
 --- Checks what each feature relies on. Returns true if the library can run.
 -- (Parameter counts include self.)
 function Guard.check()
@@ -228,10 +252,11 @@ function Guard.check()
     requires("listing", "readcollection", { isFileInCollections = 2 })
     requires("library", "apps/filemanager/filemanager", { openFile = true })
     -- ZenOS's book sources (the plugin is ZenOS-only).
-    local ok_zen, zen = pcall(require, "common/book_sources")
-    Guard.zenos_missing = not ok_zen or type(zen) ~= "table"
+    local zen_version = zenosVersion()
+    Guard.zenos_missing = not atLeast(zen_version, Guard.ZENOS_VERSION) -- or too old
     if Guard.zenos_missing then
-        Guard.problem("library", "needs ZenOS with book sources")
+        Guard.problem("library", string.format("needs ZenOS %s or later (installed: %s)",
+            Guard.ZENOS_VERSION, zen_version or "not found"))
     else
         -- booksWithoutFile: ZenOS lists the cloud books in the library folder.
         -- isLibraryBook: it reads the source's library flag (a ZenOS that

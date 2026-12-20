@@ -37,7 +37,17 @@ package.loaded["common/book_sources"] = {
     searchResults = function(_searcher, _root, _text, _found) return {} end,
 }
 
+-- Its folder, where the plugin reads its version.
+function ZenOS.setVersion(version)
+    local f = assert(io.open(TMP .. "/zenos.koplugin/_meta.lua", "w"))
+    f:write(version and string.format("return { version = %q }\n", version) or "return {}\n")
+    f:close()
+end
+package.loaded["common/plugin_root"] = TMP .. "/zenos.koplugin"
+
 local lfs = require("libs/libkoreader-lfs")
+assert(lfs.mkdir(TMP .. "/zenos.koplugin"))
+ZenOS.setVersion("4.5.0")
 local Feed = require("athenaeum/catalog/feed")
 local Store = require("athenaeum/catalog/store")
 local Sync = require("athenaeum/catalog/sync")

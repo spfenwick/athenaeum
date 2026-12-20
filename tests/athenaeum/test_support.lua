@@ -4,7 +4,7 @@ Run by test_athenaeum.lua, which passes its shared helpers (T).
 ]]
 
 local T = ...
-local REPO, TMP, lfs, Store = T.REPO, T.TMP, T.lfs, T.Store
+local REPO, TMP, ZenOS, lfs, Store = T.REPO, T.TMP, T.ZenOS, T.lfs, T.Store
 local Virtual, Covers, check, eq, ORIGIN, Server = T.Virtual, T.Covers, T.check, T.eq, T.ORIGIN, T.Server
 local makeBooks, newSync = T.makeBooks, T.newSync
 
@@ -245,14 +245,31 @@ do
         "listing extras reported as not started: " .. Guard.statusText())
     BookList.hasBookBeenOpened = real_opened
     local zen = package.loaded["common/book_sources"]
+    local zen_root = package.loaded["common/plugin_root"]
     package.loaded["common/book_sources"] = nil
+    package.loaded["common/plugin_root"] = nil
     local real_path = package.path
     package.path = REPO .. "/athenaeum.koplugin/?.lua"
     check(not Guard.check() and Guard.zenos_missing, "no ZenOS: library not started")
     check(Guard.statusText():find("needs ZenOS", 1, true), "missing ZenOS described: " .. Guard.statusText())
     package.path = real_path
     package.loaded["common/book_sources"] = zen
+    package.loaded["common/plugin_root"] = zen_root
     check(Guard.check() and not Guard.zenos_missing, "ZenOS back")
+    for _i, version in ipairs({ "4.5.0", "v4.5.0", "4.5.0-beta1", "4.5.1", "4.10.0", "5.0.0" }) do
+        ZenOS.setVersion(version)
+        check(Guard.check() and not Guard.zenos_missing, "ZenOS " .. version .. " is new enough")
+    end
+    for _i, version in ipairs({ "4.4.2", "4.4.10", "3.9.9", "4.4.2-alpha25", "unknown", false }) do
+        ZenOS.setVersion(version)
+        check(not Guard.check() and Guard.zenos_missing, "ZenOS " .. tostring(version) .. " is refused")
+    end
+    ZenOS.setVersion("4.4.2")
+    Guard.check()
+    check(Guard.statusText():find("needs ZenOS 4.5.0 or later (installed: 4.4.2)", 1, true),
+        "old ZenOS described: " .. Guard.statusText())
+    ZenOS.setVersion("4.5.0")
+    check(Guard.check(), "ZenOS updated")
 
     reset()
 end

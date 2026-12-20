@@ -8,7 +8,7 @@ Downloaded books show the catalog's current title, authors, series and tags, so 
 
 | | |
 | --- | --- |
-| Needs | ZenOS (with book sources) and a Calibre-Web Automated OPDS catalog in KOReader's OPDS plugin. Tested only with Calibre-Web Automated and may rely on its features; other OPDS servers may not work |
+| Needs | ZenOS 4.5.0 or later and a Calibre-Web Automated OPDS catalog in KOReader's OPDS plugin. Tested only with Calibre-Web Automated and may rely on its features; other OPDS servers may not work |
 | Menu | Athenæum |
 | Settings files | `settings/athenaeum/settings.lua` (this device), `settings/athenaeum/shared.lua` (can be synced) |
 
@@ -78,7 +78,7 @@ If a KOReader or ZenOS update breaks part of Athenæum, it turns that part off a
 
 ## With Concordance
 
-[Concordance](https://github.com/spfenwick/concordance) keeps your reading the same on every device. With both installed, Athenæum knows what you've read on every device (status, rating and history, on cloud books too), and a book counts as one book however many times its file has changed. See Concordance's user guide: [Using them together](https://github.com/spfenwick/concordance/blob/main/USER_GUIDE.md#using-them-together).
+[Concordance](https://github.com/spfenwick/concordance) keeps your reading the same on every device. With both installed, Athenæum shows what you've read on every device (status, rating and history, on cloud books too), and a book counts as one book however many times its file has changed. See Concordance's user guide: [Using them together](https://github.com/spfenwick/concordance/blob/main/docs/USER_GUIDE.md#using-them-together).
 
 ## Tips and troubleshooting
 

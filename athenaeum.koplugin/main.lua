@@ -1,7 +1,7 @@
 --[[
 Athenaeum: every book in your OPDS library (Calibre-Web / Calibre-Web
 Automated) is listed in your library folder, downloaded or not. Runs under
-ZenOS only (it needs ZenOS's book sources).
+ZenOS only (4.5.0 or later, for its book sources).
 
 Tools → Athenaeum: choose the catalog (one of the OPDS plugin's
 catalogs), the folder, and sync.
@@ -57,7 +57,8 @@ function Athenaeum:init()
                 local UIManager = require("ui/uimanager")
                 UIManager:nextTick(function()
                     UIManager:show(require("ui/widget/infomessage"):new{
-                        text = _("Athenæum needs ZenOS (a version with book sources). It's turned off."),
+                        text = require("ffi/util").template(
+                            _("Athenæum needs ZenOS %1 or later. It's turned off."), Guard.ZENOS_VERSION),
                     })
                 end)
             end
