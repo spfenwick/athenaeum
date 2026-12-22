@@ -93,13 +93,18 @@ local function findSection(feed, suffix)
 end
 
 --- Finds the catalog's "all books", "new books" and "all series" feeds from
--- its root. Cached in the store's meta table.
+-- its root. Cached in the store's meta table with the root they came from:
+-- they're full URLs, and the store is kept when the catalog's address
+-- changes (Library.moveCatalog), so for another root they're looked up again.
+-- So are those saved without a root (0.90.4 and earlier), which may be from
+-- before such a move.
 function Sync:endpoints()
     if self._endpoints then return self._endpoints end
     local cached = self.store:getMeta("endpoints")
     if cached then
-        local all, new, series, stats = cached:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)$")
-        if all then
+        local root, all, new, series, stats =
+            cached:match("^([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)\n([^\n]*)$")
+        if root == self.root then
             self._endpoints = { all = all, new = new ~= "" and new or nil,
                 series = series ~= "" and series or nil, stats = stats ~= "" and stats or nil }
             return self._endpoints
@@ -107,7 +112,7 @@ function Sync:endpoints()
     end
     local e, err = self:discover()
     if not e then return nil, err end
-    self.store:setMeta("endpoints", table.concat({ e.all, e.new or "", e.series or "", e.stats or "" }, "\n"))
+    self.store:setMeta("endpoints", table.concat({ self.root, e.all, e.new or "", e.series or "", e.stats or "" }, "\n"))
     self._endpoints = e
     return e
 end

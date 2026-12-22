@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. None of the plans has been carried out yet. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -10,7 +10,7 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 
 | # | Finding | Verdict | Planned change |
 |---|---|---|---|
-| 17 | Moved catalog syncs from the old address (new) | Valid, **do first** | Look endpoints up again when the address differs |
+| 17 | Moved catalog syncs from the old address (new) | Valid | **Fixed** in 0.90.5 |
 | 18 | Login sent to links on another host (new) | Valid | Send the login only to the catalog's origin |
 | 9 | Download queue | Valid | Continue after a failed start; check again once online |
 | 6 | Write lock held during HTTP | Valid | Fetch a whole series, then write it |
@@ -25,7 +25,7 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 16 | Minor edge cases | Mixed, see each | See each |
 | – | Tests, CI, documentation | Valid | Fix the guide first |
 
-Suggested order: 17 and 18 (addresses and the login), then 9, 6 and 12 (visible faults), then 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
+Suggested order: 18 (the login), then 9, 6 and 12 (visible faults), then 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
 
 ## Overall Assessment
 
@@ -200,6 +200,7 @@ Baseline checks (`scripts/test.sh`):
 ## Found While Assessing
 
 ### 17. A moved catalog keeps syncing from the old address
+- **Status:** Fixed in 0.90.5, as planned. The other saved links (books, covers, downloads) needed no change: the full sync that follows a move rewrites them.
 - **Priority:** High.
 - **Files:** `athenaeum.koplugin/athenaeum/catalog/sync.lua` (`Sync:endpoints`), `athenaeum.koplugin/athenaeum/library.lua` (`Library.moveCatalog`)
 - **Issue:** `Sync:endpoints()` saves the catalog's full endpoint URLs in its database. When the server's address changes and the reader accepts the new one, `moveCatalog` keeps that database, and nothing clears the saved URLs. Reproduced: a full sync of a catalog moved to `https://new.test/opds` still asked `https://cwa.test/opds/…`. If the old address is gone, syncing fails; if it still answers, or now belongs to someone else, it is sent the login.

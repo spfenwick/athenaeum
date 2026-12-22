@@ -250,6 +250,44 @@ do
     again:close()
 end
 
+-- A catalog whose address changed: its store is kept, but only the new
+-- address is asked, also when the endpoints were saved by 0.90.4 (no root).
+do
+    local NEW = "https://new.test"
+    local server = Server.new(makeBooks(3))
+    local store = Store.open(TMP .. "/db/movedroot.sqlite3", false)
+    local asked
+    local function sync(root)
+        asked = {}
+        return Sync.new{ store = store, root = root .. "/opds", fetch = function(url)
+            table.insert(asked, url)
+            return server:handle((url:gsub("^https?://[^/]+", ORIGIN)))
+        end }
+    end
+    local function elsewhere(origin)
+        for _i, url in ipairs(asked) do
+            if url:sub(1, #origin + 1) ~= origin .. "/" then return url end
+        end
+    end
+    local function rootAsked()
+        for _i, url in ipairs(asked) do if url:match("/opds$") then return true end end
+        return false
+    end
+
+    check(sync(ORIGIN):full(), "synced at the old address")
+    check(sync(ORIGIN):quick() and not rootAsked(), "same address: endpoints not looked up again")
+    check(sync(NEW):quick(), "quick sync after the move")
+    eq(elsewhere(NEW), nil, "quick sync: only the new address asked")
+    check(sync(NEW):full() and not rootAsked(), "the new endpoints are kept")
+    eq(elsewhere(NEW), nil, "full sync: only the new address asked")
+
+    store:setMeta("endpoints", table.concat({ ORIGIN .. "/opds/books/letter/00", ORIGIN .. "/opds/new",
+        ORIGIN .. "/opds/series/letter/00", ORIGIN .. "/opds/stats" }, "\n"))
+    check(sync(NEW):full(), "full sync with endpoints saved by 0.90.4")
+    eq(elsewhere(NEW), nil, "saved by 0.90.4: only the new address asked")
+    store:close()
+end
+
 -- Store: an older schema is rebuilt (it's a cache) ---------------------------------------
 
 do
