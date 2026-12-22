@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, and findings 7, 8, 10, 11, 14 and 15 in 0.90.7; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, findings 7, 8, 10, 11, 14 and 15 in 0.90.7, and finding 16 and the user guide in 0.90.8. Finding 13, the CI job and one comment in `quickstartcore.lua` are still to do. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -22,10 +22,10 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 13 | Performance | Mixed | Raw text, batched scan writes, `directory = ?` |
 | 7 | Stale flags after 304 | Partly valid | **Fixed** in 0.90.7 |
 | 15 | `Sync.resolve` | Valid, low | **Fixed** in 0.90.7 |
-| 16 | Minor edge cases | Mixed, see each | See each |
-| – | Tests, CI, documentation | Valid | Fix the guide first |
+| 16 | Minor edge cases | Mixed, see each | **Fixed** in 0.90.8 (those worth fixing) |
+| – | Tests, CI, documentation | Valid | Guide and module list **fixed** in 0.90.8; CI job and a comment to do |
 
-Suggested order: 13, then the minor cases in 16. The documentation fixes can go in at any time.
+Suggested order: 13, then the CI job.
 
 ## Overall Assessment
 
@@ -184,11 +184,14 @@ Baseline checks (`scripts/test.sh`):
 ### 16. Minor edge cases
 - `athenaeum.koplugin/athenaeum/zenos/history.lua` (L395–L402): `History.moved` saves `"history_cloud"` *after* `rh:_flush()` (which already runs `remember()`), risking clobbering concurrent changes; saving before `_flush` or only when `#changed == 0` is cleaner.
   - **Valid, for a different reason.** Nothing else runs at the same time, and saving after the flush is deliberate. But when one batch moves both a file that becomes a cloud book and an entry that was already one, the later save drops the first from the saved list (reproduced: two entries became one) until the next flush. **Plan:** save before the flush, or merge the two lists; test that batch.
+  - **Status:** Fixed in 0.90.8 by merging the two lists, so a saved entry that isn't in the history just now is kept too.
 - `athenaeum.koplugin/athenaeum/zenos/sleep_cover.lua` (L74, L159): `top.time <= ...` errors if `top.time` is `nil`; `SleepCover.update()` checks only `configuredType(nil) == "cover"`, missing `poweroff`/`reboot`-only cover configurations.
   - **`top.time`: not worth a fix of its own.** It does raise an error with no time, but KOReader itself compares these times, so an entry without one isn't realistic. Add `or 0` when next editing the file. **`poweroff`/`reboot`: valid, minor.** Reproduced: with the cover set only for power off, the full-size cover isn't fetched and the thumbnail is used. **Plan:** check all three in `update()`; test each.
+  - **Status:** Both fixed in 0.90.8.
 - `athenaeum.koplugin/athenaeum/support/updatecore.lua` (L173–L181, L416–L439, L575):
   - `U.scheduleCheck` is not wrapped in `Guard.task`.
     - **Valid, low.** An error in a scheduled function stops KOReader. **Plan:** wrap it with `Guard.task("jobs", …)` inside `U.scheduleCheck` (`updatecore.lua` already uses `Guard.task` in `inBackground`) or where `main.lua` schedules it.
+    - **Status:** Fixed in 0.90.8, inside `U.scheduleCheck`. Concordance's own `updatecore.lua` has the same unwrapped call; not changed there.
   - `U.downloadAndInstall` writes `plugin.path .. ".new.zip"` in the subprocess, reads up to 4 MB into RAM in the parent, and `UpdateCore.install` writes the exact same `.new.zip` file to disk a second time.
     - **Valid but trivial.** The release zip is 112 KB, so 4 MB is only the limit. **Plan:** no change now; have `install` take a path if the updater is reworked.
   - `U.saveSettings` writes to `Settings.store()` without invalidating `Settings.all()`'s cached `merged` table (`support/settings.lua` L75–L87).
@@ -197,12 +200,16 @@ Baseline checks (`scripts/test.sh`):
     - **Not reachable.** KOReader's archiver reads names as C strings, which end at the first NUL, and the zip's SHA-256 is checked first. No change.
 - `athenaeum.koplugin/athenaeum/library/menu.lua` (L268, L317, L476): Async dialog callbacks (`PathChooser.onConfirm`, `refreshCovers` ConfirmBox, `chooseServer` ButtonDialog) are not wrapped with `Guard.task` (unlike `askMovedServer` on L441).
   - **Valid, low.** The setup wizard's screens and `checkCatalog`'s result callback have the same gap. **Plan:** wrap them with `Guard.task("jobs", …)`. For the wizard, pass the wrapper in as an option, as `quickstartcore.lua` must stay identical in Concordance.
+  - **Status:** Fixed in 0.90.8. The wizard is wrapped in `library/quickstart.lua`, so the shared `quickstartcore.lua` is unchanged.
 - `athenaeum.koplugin/athenaeum/folder/matcher.lua` (L66–L81): `readEpub` only matches double-quoted `full-path="..."` in `META-INF/container.xml` (not single quotes), and requires `dc:` prefix on `title`/`creator` despite accepting optional prefixes on `identifier`.
   - **Valid, low.** Reproduced: with single quotes nothing is read and the title falls back to the file name; without `dc:` the id is found but not the title or author. **Plan:** accept either quote and any or no prefix; test both. Check whether Concordance's own EPUB reader needs the same.
+  - **Status:** Fixed in 0.90.8. A file already scanned is only read again when it changes. Concordance's reader (`id/scan.lua`) already accepts a prefix or none on the title and author, but still needs double quotes on `full-path`; not changed there.
 - `athenaeum.koplugin/athenaeum/folder/downloads.lua` (L45–L48): `Downloads.extension` doesn't strip `[?#].*$` from `format.href` before matching extension fallbacks.
   - **Valid, low.** It only matters when the MIME type is unknown too. **Plan:** strip `[?#].*$` first; test it.
+  - **Status:** Fixed in 0.90.8, as planned.
 - `athenaeum.koplugin/athenaeum/library/metadata.lua` (L115–L121): Clearing a book's series or tags in the catalog doesn't clear CoverBrowser's cached `series`/`keywords` on downloaded copies (`want` is `nil`).
   - **Valid, but clearing isn't the right fix.** Reproduced: the old series and tags stay. By design the order is the reader's own change, then the catalog, then the file's own value, so an empty catalog value should bring back the file's. **Plan:** when a value that came from the catalog goes away, delete that book's CoverBrowser record so it's read again from the file; test it. **Caveat:** do not delete the CoverBrowser record statelessly whenever `have[key] ~= nil and catalog[key] == nil`, or a book whose EPUB has a series/tag that the catalog never had would be deleted and re-extracted on every `Library.load()`. Only invalidate when a catalog field actually transitions from non-empty to empty (e.g. detected during sync or tracked against the last applied catalog values).
+  - **Status:** Fixed in 0.90.8, following the caveat. The sync notes a book in `meta` (`metadata_cleared:<uuid>`) when its authors, tags or series go from something to nothing. The next load with CoverBrowser running deletes those books' records, once. Values cleared before this fix aren't noticed.
 
 ---
 
@@ -229,6 +236,7 @@ Baseline checks (`scripts/test.sh`):
 - **CI coverage:** `.github/workflows/ci.yml` only runs `scripts/test.sh` (luacheck + updater + settings), leaving `tests/athenaeum/test_athenaeum.lua` manual-only before releases. Also, `tests/athenaeum/test_athenaeum.lua` (L81–L86) omits `library/quickstart`, `zenos/sleep_cover`, and `support/quickstartcore` from its explicit module-load smoke list.
   - **Assessment:** Both true. Leaving the emulator tests to a manual step is documented in `RELEASING.md`, so it's a known gap rather than an oversight. The three modules are loaded through `library.lua` anyway, so the smoke list misses nothing in practice.
   - **Plan:** Try a CI job that runs `tests/athenaeum/run_tests.sh` on a KOReader Linux release; whether that works hasn't been checked. Keep the manual step until it does. Add the three modules to the list.
+  - **Status:** The three modules were added in 0.90.8. The CI job is still to do.
 - **Documentation drift:**
   - `USER_GUIDE.md` (L41–L42) still states that the cloud badge carries check/play/pause marks and that changing status requires downloading the book first, whereas `zenos/badge.lua` delegates status badges to ZenOS and `library/concordance.lua` (L190–L218) allows changing a cloud book's status from the details sheet.
   - `USER_GUIDE.md` (L51) mentions a *"Download EPUB / PDF…"* button rather than the `Download ›` format submenu (`library/menu.lua` L85–L97).
@@ -236,3 +244,4 @@ Baseline checks (`scripts/test.sh`):
   - (Fixed in 0.90.6.) `docs/DATABASE_SCHEMA.md` (L178) still described `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
   - **Assessment:** All four valid.
   - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
+  - **Status:** The guide was corrected in 0.90.8. The `quickstartcore.lua` comment is still to do, as it needs the same change in Concordance.

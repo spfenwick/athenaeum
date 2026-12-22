@@ -52,6 +52,13 @@ local function configuredType(event)
     return G_reader_settings:readSetting("screensaver_type")
 end
 
+-- Whether KOReader shows the book cover for any of them: sleep, power off
+-- or reboot.
+local function coverConfigured()
+    return configuredType(nil) == "cover" or configuredType("poweroff") == "cover"
+        or configuredType("reboot") == "cover"
+end
+
 local function entryTime(rh, file)
     local i = file and rh:getIndexByFile(file)
     return i and rh.hist[i] and rh.hist[i].time or 0
@@ -71,7 +78,7 @@ local function newestCloudBook(rh)
     if not (top and History.isCloudPath(top.file)) then return nil end
     local book = Virtual.by_path[top.file]
     if not book then return nil end -- not in the catalog (any more)
-    if top.time <= entryTime(rh, G_reader_settings:readSetting("lastfile")) then return nil end
+    if (top.time or 0) <= entryTime(rh, G_reader_settings:readSetting("lastfile")) then return nil end
     return book
 end
 
@@ -156,7 +163,7 @@ end
 -- show, if it hasn't one yet. Returns true if a download was started.
 function SleepCover.update()
     if not (SleepCover.installed and Guard.ok("sleep") and Guard.ok("history")) then return false end
-    if configuredType(nil) ~= "cover" then return false end
+    if not coverConfigured() then return false end
     local book = newestCloudBook(require("readhistory"))
     if not book or not book.cover_full_href then return false end
     if Covers.sleepCoverPath(Virtual.covers_dir, book.id) or thumbnailEnough(book) then return false end

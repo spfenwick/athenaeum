@@ -84,8 +84,13 @@ end
 --- Brings CoverBrowser's cached metadata of the library's books up to date
 -- with the catalog (rows made before it was loaded, or before it changed),
 -- and tells ZenOS of the books that changed. bim: BookInfoManager (tests).
+-- cleared: the books the catalog has since dropped a value of
+-- (Store:clearedMetadata), forgotten once done. The file's own value is
+-- wanted again then, so CoverBrowser's row is deleted, and the file read
+-- again. Only for those: a value the catalog never had is the file's own.
 -- Returns the paths updated.
-function Library.refreshCatalogMetadata(bim)
+function Library.refreshCatalogMetadata(bim, cleared)
+    cleared = cleared or {}
     if not Guard.ok("metadata") then return {} end
     local folder = Library.folder()
     if not folder or not next(Library.on_device or {}) then return {} end
@@ -111,19 +116,31 @@ function Library.refreshCatalogMetadata(bim)
         local catalog = have and Library.catalogProps(path)
         if catalog then
             local custom = customProps(path)
-            local set
+            local set, dropped
+            local was_cleared = cleared[catalogIdForFile(path)]
             for _i, key in ipairs(CATALOG_FIELDS) do
                 local want = custom[key] or catalog[key]
                 if want ~= nil and not same(have[key], want) then
                     set = set or {}
                     set[key] = want
                 end
+                dropped = dropped or (was_cleared and want == nil and have[key] ~= nil)
             end
-            if set then
+            if dropped then
+                bim:deleteBookInfo(path)
+                updated[#updated + 1] = path
+            elseif set then
                 bim:setBookInfoProperties(path, set)
                 updated[#updated + 1] = path
             end
         end
+    end
+    if next(cleared) then
+        -- Not possible just now (the database is in use): done again at the
+        -- next load, which does no harm.
+        local ok, err = pcall(Library.withStore, Library.server(),
+            function(store) store:forgetClearedMetadata(cleared) end)
+        if not ok then logger.warn("Athenaeum: forgetting cleared metadata:", err) end
     end
     if #updated > 0 then
         table.sort(updated)

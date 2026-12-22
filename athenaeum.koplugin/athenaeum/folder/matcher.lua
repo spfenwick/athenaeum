@@ -57,27 +57,31 @@ end
 
 local UUID = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
 
+-- The texts of the package file's elements with this name, with or without
+-- a prefix (dc:title, title), as Concordance reads them.
+local function elementTexts(opf, name)
+    local out = {}
+    for tag, value in opf:gmatch("<([%w_:.%-]+)[^>]*>%s*([^<]-)%s*</%1%s*>") do
+        if tag:match("[^:]+$") == name then out[#out + 1] = Feed.unescape(value) end
+    end
+    return out
+end
+
 local function readEpub(path)
     local Archiver = require("ffi/archiver")
     local arc = Archiver.Reader:new()
     if not arc:open(path) then return nil end
     for _entry in arc:iterate() do end -- index the entries
     local container = arc:extractToMemory("META-INF/container.xml")
-    local opf_path = container and container:match('full%-path%s*=%s*"([^"]+)"')
+    local opf_path = container and select(2, container:match("full%-path%s*=%s*([\"'])(.-)%1"))
     local opf = opf_path and arc:extractToMemory(opf_path)
     arc:close()
     if not opf then return nil end
-    local info = { uuids = {}, authors = {} }
-    -- With or without the dc: prefix, as Concordance reads them.
-    for value in opf:gmatch("<[%w]*:?identifier[^>]*>%s*([^<]-)%s*</[%w]*:?identifier>") do
+    local info = { uuids = {}, title = elementTexts(opf, "title")[1], authors = elementTexts(opf, "creator") }
+    for _i, value in ipairs(elementTexts(opf, "identifier")) do
         -- Calibre 6 writes the bare UUID, Calibre 9 "uuid:...", others "urn:uuid:...".
-        value = Feed.unescape(value):lower():gsub("^urn:", ""):gsub("^uuid:", "")
+        value = value:lower():gsub("^urn:", ""):gsub("^uuid:", "")
         if value:match(UUID) then table.insert(info.uuids, value) end
-    end
-    info.title = opf:match("<dc:title[^>]*>%s*([^<]-)%s*</dc:title>")
-    info.title = info.title and Feed.unescape(info.title)
-    for creator in opf:gmatch("<dc:creator[^>]*>%s*([^<]-)%s*</dc:creator>") do
-        table.insert(info.authors, Feed.unescape(creator))
     end
     return info
 end

@@ -15,6 +15,7 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
+local Guard = require("athenaeum/support/guard")
 local Library = require("athenaeum/library")
 local QuickstartCore = require("athenaeum/support/quickstartcore")
 
@@ -59,7 +60,24 @@ local checkCatalog = Library.checkCatalogTask
 --- Checks s (Library.checkCatalogTask) with a message up, tapping it
 -- cancels; then on_result("ok", what went wrong, or nil if cancelled).
 function Library.checkCatalog(s, on_result)
-    QuickstartCore.test(nil, _("Checking the catalog…"), checkCatalog(s), on_result)
+    QuickstartCore.test(nil, _("Checking the catalog…"), checkCatalog(s),
+        Guard.task("jobs", on_result))
+end
+
+-- An error in the wizard's own screens and buttons is reported, rather than
+-- stopping KOReader. Done here, as quickstartcore.lua is shared with
+-- Concordance and doesn't know Guard.
+local function guarded(W)
+    function W:screen(opts)
+        for _i, list in ipairs({ opts.choices or {}, opts.nav or {} }) do Guard.wrapCallbacks(list) end
+        return QuickstartCore.screen(self, opts)
+    end
+    function W:test(message, task, on_result)
+        return QuickstartCore.test(self, message, task, Guard.task("jobs", on_result))
+    end
+    -- Back's button calls it without going through the lists above.
+    W.back = Guard.task("jobs", QuickstartCore.back)
+    return W
 end
 
 local function openOpds()
@@ -98,10 +116,10 @@ local function catalogStep()
                 text = T(_("Checking %1 needs Wi-Fi."), catalogName(s)),
                 choices = {
                     { text = _("Connect and check"), keep_open = true, callback = function()
-                        NetworkMgr:runWhenOnline(function()
+                        NetworkMgr:runWhenOnline(Guard.task("jobs", function()
                             W:closeDialog()
                             W:test(_("Checking the catalog…"), checkCatalog(s), checked)
-                        end)
+                        end))
                     end },
                     { text = _("Use it without checking"), callback = function()
                         state.catalog, state.catalog_unchecked = s, true
@@ -185,10 +203,10 @@ local function folderStep()
                         select_directory = true,
                         select_file = false,
                         path = folder,
-                        onConfirm = function(path)
+                        onConfirm = Guard.task("jobs", function(path)
                             state.folder = path
                             step.show(W, state)
-                        end,
+                        end),
                     })
                 end },
             },
@@ -249,7 +267,7 @@ function Library.runQuickstart(opts)
     end
     local title = (with_a and with_c) and _("Set up Athenæum and Concordance")
         or with_a and _("Set up Athenæum") or _("Set up Concordance")
-    local W = QuickstartCore.new{
+    local W = guarded(QuickstartCore.new{
         title = title,
         intro = _("This sets up:") .. "\n" .. table.concat(lines, "\n")
             .. (Library.isOff() and ("\n\n" .. Library.offReason()) or "")
@@ -271,7 +289,7 @@ function Library.runQuickstart(opts)
             end
             if with_c and C.afterFinish then C.afterFinish(state, skipped) end
         end,
-    }
+    })
     Library.quickstart = W
     return W:start(opts.from_menu)
 end
@@ -292,7 +310,7 @@ function Library.maybeQuickstart(tries)
         tries = (tries or 0) + 1
         if tries <= RETRIES then
             UIManager:scheduleIn(RETRY_DELAY, function()
-                require("athenaeum/support/guard").call("jobs", Library.maybeQuickstart, tries)
+                Guard.call("jobs", Library.maybeQuickstart, tries)
             end)
         end
         return

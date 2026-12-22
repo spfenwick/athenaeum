@@ -180,6 +180,7 @@ This is a key/value table (`getMeta` / `setMeta`).
 | `last_quick_sync` | Unix time of the last quick sync. |
 | `last_sync` | Unix time of the last sync of either kind. |
 | `cover_in_progress` | `books.uuid` of the cover being downloaded. If a crash leaves it set, that cover is marked failed at the next start, so one bad image cannot crash every run. |
+| `metadata_cleared:<uuid>` | `"1"` for a book whose authors, tags or series the catalog had and no longer has, until CoverBrowser's cached details of the copy on the device have been dropped, so they are read from the file again. |
 | `covers_backfill` | `"1"` while a backfill of all missing covers is under way. |
 
 ## Lists and encodings

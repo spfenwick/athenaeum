@@ -79,10 +79,11 @@ end
 do
     -- library first: its parts (library/…) are loaded by it, never on their own.
     for _i, name in ipairs({ "library", "library/jobs", "library/concordance", "library/metadata", "library/menu",
+            "library/quickstart",
             "catalog/covers", "catalog/feed", "catalog/http", "catalog/store", "catalog/sync",
             "folder/downloads", "folder/matcher", "folder/names",
-            "zenos/badge", "zenos/details", "zenos/history", "zenos/virtual", "zenos/zenos_source",
-            "support/guard", "support/settings", "support/subprocess", "support/timing", "support/updater",
+            "zenos/badge", "zenos/details", "zenos/history", "zenos/sleep_cover", "zenos/virtual", "zenos/zenos_source",
+            "support/guard", "support/quickstartcore", "support/settings", "support/subprocess", "support/timing", "support/updater",
             "support/updatecore" }) do
         local ok, err = pcall(require, "athenaeum/" .. name)
         check(ok, "module " .. name .. " loads: " .. tostring(err))
@@ -262,12 +263,13 @@ end
 local function rmrf(path) os.execute("rm -rf '" .. path .. "'") end
 local function mkdir(path) os.execute("mkdir -p '" .. path .. "'") end
 
-local function writeEpub(path, opf_metadata)
+-- container: the container.xml, if not the usual one.
+local function writeEpub(path, opf_metadata, container)
     local Archiver = require("ffi/archiver")
     local w = Archiver.Writer:new()
     assert(w:open(path, "epub"), "can't write epub")
     w:addFileFromMemory("mimetype", "application/epub+zip")
-    w:addFileFromMemory("META-INF/container.xml", [[<?xml version="1.0"?>
+    w:addFileFromMemory("META-INF/container.xml", container or [[<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>]])

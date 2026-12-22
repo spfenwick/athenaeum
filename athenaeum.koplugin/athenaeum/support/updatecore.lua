@@ -572,9 +572,10 @@ function UpdateCore.new(cfg)
     function U.scheduleCheck(plugin, delay)
         if U.scheduled or not plugin.path then return end
         U.scheduled = true
-        require("ui/uimanager"):scheduleIn(delay or 10, function()
+        local Guard = require("athenaeum/support/guard")
+        require("ui/uimanager"):scheduleIn(delay or 10, Guard.task("jobs", function()
             U.check(plugin, false)
-        end)
+        end))
     end
 
     --- Menu items: "Check for updates (version)" and "Automatic updates: mode".

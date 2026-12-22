@@ -399,7 +399,21 @@ function History.moved(moves)
         if not ok then error(err, 0) end
         ZenSource.historyChanged(changed) -- see reconcile
     end
-    if saved_changed and History.save then History.save("history_cloud", list) end
+    if saved_changed and History.save then
+        -- With what saving the history has just added: an entry for a file
+        -- that became a cloud book, saved only once it moved.
+        if #changed > 0 then
+            local listed = {}
+            for _i, e in ipairs(list) do if type(e) == "table" and e.file then listed[e.file] = true end end
+            for _i, e in ipairs(History.saved and History.saved() or {}) do
+                if type(e) == "table" and e.file and not listed[e.file]
+                        and History.isCloudPath(e.file) and rh:getIndexByFile(e.file) then
+                    table.insert(list, e)
+                end
+            end
+        end
+        History.save("history_cloud", list)
+    end
     return #changed > 0
 end
 

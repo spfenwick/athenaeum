@@ -210,6 +210,31 @@ function Store:setMeta(key, value)
     self:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);", key, value ~= nil and tostring(value) or nil)
 end
 
+-- Books whose authors, tags or series the catalog no longer has, until the
+-- copies on the device are read again (Library.refreshCatalogMetadata): a
+-- meta row each, this and the book's ID.
+local CLEARED = "metadata_cleared:"
+
+--- { [uuid] = true } of those books.
+function Store:clearedMetadata()
+    local out = {}
+    withStatement(self.conn, "SELECT substr(key, ?) FROM meta WHERE substr(key, 1, ?) = ?;", function(stmt)
+        stmt:bind(#CLEARED + 1, #CLEARED, CLEARED)
+        local row = {}
+        while stmt:step(row) do out[row[1]] = true end
+    end)
+    return out
+end
+
+--- Forgets those books ({ [uuid] = true }), once they're dealt with.
+function Store:forgetClearedMetadata(ids)
+    self:exclusive(function()
+        withStatement(self.conn, "DELETE FROM meta WHERE key = ?;", function(stmt)
+            for id in pairs(ids) do stmt:reset():bind(CLEARED .. id):step() end
+        end)
+    end)
+end
+
 local UPSERT = [[
 INSERT INTO books (uuid, calibre_id, title, authors, tags, language, publisher,
     published, added, pages, summary, formats, cover, size, seen, match_title, match_author, cover_full)
@@ -251,16 +276,22 @@ end
 function Store:upsertBooks(books, seen)
     local normalize = require("athenaeum/folder/matcher").normalize
     local added = 0
-    withStatement(self.conn, "SELECT 1 FROM books WHERE uuid = ?;", function(exists)
+    withStatement(self.conn, "SELECT authors, tags FROM books WHERE uuid = ?;", function(old)
         withStatement(self.conn, UPSERT, function(stmt)
             for _i, b in ipairs(books) do
                 if b.uuid and b.uuid ~= "" then
-                    if not exists:reset():bind(b.uuid):step() then added = added + 1 end
-                    exists:clearbind()
+                    local authors, tags = join(b.authors), join(b.tags)
+                    local had = old:reset():bind(b.uuid):step()
+                    if not had then
+                        added = added + 1
+                    elseif (had[1] and not authors) or (had[2] and not tags) then
+                        self:setMeta(CLEARED .. b.uuid, "1")
+                    end
+                    old:clearbind()
                     local size = 0
                     for _j, f in ipairs(b.formats or {}) do size = math.max(size, f.size or 0) end
                     local pages = b.custom and tonumber(b.custom.Pages or b.custom.pages)
-                    stmt:reset():bind(b.uuid, b.calibre_id, b.title, join(b.authors), join(b.tags),
+                    stmt:reset():bind(b.uuid, b.calibre_id, b.title, authors, tags,
                         b.languages and b.languages[1], b.publisher, b.published, b.added, pages,
                         b.summary, formatsText(b.formats), b.cover, size, seen,
                         normalize(b.title), normalize(b.authors and b.authors[1]), b.cover_full):step()
@@ -285,8 +316,12 @@ function Store:setSeries(uuid, name, index, seen)
 end
 
 function Store:clearSeriesNotSeen(seen)
-    self:run("UPDATE books SET series = NULL, series_index = NULL WHERE series_seen IS NULL OR series_seen <> ?;",
-        seen)
+    self:exclusive(function()
+        self:run([[INSERT OR REPLACE INTO meta (key, value) SELECT ? || uuid, '1' FROM books
+            WHERE series IS NOT NULL AND (series_seen IS NULL OR series_seen <> ?);]], CLEARED, seen)
+        self:run("UPDATE books SET series = NULL, series_index = NULL WHERE series_seen IS NULL OR series_seen <> ?;",
+            seen)
+    end)
 end
 
 function Store:count()

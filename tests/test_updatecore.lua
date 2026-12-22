@@ -60,7 +60,11 @@ stub("athenaeum/support/subprocess", {
         return true, result
     end,
 })
-stub("athenaeum/support/guard", { task = function(_, fn) return fn end })
+local guarded = {} -- the functions Guard.task wrapped
+stub("athenaeum/support/guard", { task = function(_, fn)
+    guarded[fn] = true
+    return fn
+end })
 -- Runs what's scheduled, until nothing is.
 local function settle()
     while #scheduled > 0 do table.remove(scheduled, 1).fn() end
@@ -119,6 +123,7 @@ check(#scheduled == 0, "nothing scheduled without a path")
 U.scheduleCheck(plugin)
 U.scheduleCheck(plugin)
 check(#scheduled == 1, "one automatic check per session")
+check(guarded[scheduled[1].fn], "the automatic check runs under Guard")
 
 -- Check flow (network faked) ------------------------------------------------------
 

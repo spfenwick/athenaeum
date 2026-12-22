@@ -840,6 +840,58 @@ do
     eq(#set_calls, 0, "no writes the second time")
     eq(#Library.refreshCatalogMetadata({}), 0, "no CoverBrowser: nothing done")
 
+    -- The catalog no longer has a book's series or tags: its row is deleted,
+    -- once, so the file's own are read again. A value the catalog never had
+    -- is the file's, and its row is kept.
+    do
+        local server = { url = "http://cleared.invalid/opds", title = "Cleared" }
+        local real_server = Library.server
+        Library.server = function() return server end
+        os.remove(Library.dbPath(server))
+        local store = Store.open(Library.dbPath(server), false)
+        local function clearedIds()
+            local ids = {}
+            for id in pairs(store:clearedMetadata()) do ids[#ids + 1] = id end
+            table.sort(ids)
+            return table.concat(ids, " ")
+        end
+        local function put(tags, seen)
+            store:upsertBooks({ { uuid = "m1", title = "New Title", authors = { "Ann", "Bo" }, tags = tags },
+                { uuid = "m2", title = "Catalog Mine", authors = { "Cy" } } }, seen)
+        end
+        put({ "gothic" }, 1)
+        store:setSeries("m2", "Other", 2, 1)
+        store:clearSeriesNotSeen(1)
+        put({ "classic" }, 2)
+        eq(clearedIds(), "", "values changed or never there: not cleared")
+        put(nil, 3)
+        eq(clearedIds(), "m1", "tags gone from the catalog")
+        store:clearSeriesNotSeen(3)
+        eq(clearedIds(), "m1 m2", "series gone from the catalog")
+        put(nil, 4)
+        store:clearSeriesNotSeen(4)
+
+        local deleted = {}
+        bim.deleteBookInfo = function(_self, path) deleted[#deleted + 1] = path rows[path] = nil end
+        Library.catalog[1].tags = nil
+        rows[mine].keywords = "the file's own"
+        eq(#Library.refreshCatalogMetadata(bim, {}), 0, "not known as cleared: rows kept")
+        eq(#deleted, 0, "not known as cleared: nothing deleted")
+        ZenOS.changes = {}
+        Library.refreshCatalogMetadata(bim, { m1 = true })
+        eq(table.concat(deleted, " "), book, "tags gone: that book's row deleted, no other")
+        check(ZenOS.changes[1] and ZenOS.changes[1][1] == book, "tags gone: ZenOS told")
+        eq(clearedIds(), "m2", "dealt with: forgotten, the others kept")
+        local real_refresh, given = Library.refreshCatalogMetadata, nil
+        Library.refreshCatalogMetadata = function(_bim, cleared) given = cleared end
+        Library.load()
+        Library.refreshCatalogMetadata = real_refresh
+        check(given and given.m2 and not given.m1, "a load passes on the cleared books")
+        store:close()
+        os.remove(Library.dbPath(server))
+        Library.server = real_server
+    end
+
     BookInfo.extendProps = real_extend
     Library.catalog, Library.matched, Library.copies, Library.on_device = unpack(saved)
 end
@@ -1299,6 +1351,54 @@ do
     tap("Use it anyway")
     check(Library.isChosen(lib, Library.settings().server), "menu: Use it anyway chooses it")
     feed.cw = true
+
+    -- Errors in dialogs' callbacks are reported, not passed on to KOReader.
+    do
+        local Guard = require("athenaeum/support/guard")
+        local real_failed, real_step = Guard.failed, Library.quickstartSteps
+        local real_save = Library.save
+        local function contained(what, fn)
+            Guard.failed = {}
+            local ok, err = pcall(fn)
+            check(ok and Guard.failed.jobs ~= nil, what .. ": error contained: " .. tostring(err))
+        end
+        local function bug() error("a bug") end
+        feed.cw = false
+        Library.chooseServer(lib)
+        Library.save = bug
+        contained("menu: Use it anyway", function() tap("Use it anyway") end)
+        Library.save = real_save
+        contained("the catalog check's result", function() Library.checkCatalog(lib, bug) end)
+        feed.cw = true
+        local first = { id = "a", show = function(W)
+            W:screen{ heading = "First", choices = { { text = "Go on", callback = function() W:next() end } } }
+        end }
+        local bad = { id = "b", show = bug }
+        Library.quickstartSteps = function() return { first, bad } end
+        Library.runQuickstart({ from_menu = true })
+        contained("wizard: a button", function() tap("Go on") end)
+        local shows = 0
+        first.show = function(W)
+            shows = shows + 1
+            if shows > 1 then bug() end
+            W:next()
+        end
+        bad.show = function(W) W:screen{ heading = "Second" } end
+        Library.runQuickstart({ from_menu = true })
+        contained("wizard: Back", function() tap("Back") end)
+        Library.quickstartSteps = real_step
+
+        local real_job, real_off = Library.job, Library.isOff
+        Library.job, Library.isOff = nil, function() return false end
+        Library.refreshCovers()
+        local box = shown[#shown]
+        Library.load = bug
+        check(box.ok_callback ~= nil, "Refresh all covers asks first")
+        contained("Refresh all covers", function() box.ok_callback() end)
+        Library.load = function() end
+        Library.job, Library.isOff = real_job, real_off
+        Guard.failed = real_failed
+    end
 
     os.remove(opds_path)
     Library.save("server", saved.server)

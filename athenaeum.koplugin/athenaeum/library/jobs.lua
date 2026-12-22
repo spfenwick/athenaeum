@@ -328,12 +328,12 @@ function Library.refreshCovers()
         text = T(_("Check all %1 covers for changes?\n\nThis runs in the background and can take a while."),
             Library.stats and Library.stats.covers or 0),
         ok_text = _("Refresh"),
-        ok_callback = function()
+        ok_callback = Guard.task("jobs", function()
             local n = withStore(server, function(store) return store:markCoversStale() end)
             logger.info("Athenaeum: refreshing", n, "covers")
             Library.load()
             Library.sync("covers")
-        end,
+        end),
     })
 end
 

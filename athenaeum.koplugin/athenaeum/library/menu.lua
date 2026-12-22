@@ -264,14 +264,14 @@ function Library.catalogMenu()
                 select_directory = true,
                 select_file = false,
                 path = Library.folder() or "/",
-                onConfirm = function(path)
+                onConfirm = Guard.task("jobs", function(path)
                     local old = Library.folder()
                     showCatalog(old, {})
                     Library.save("folder", path)
                     Library.load()
                     Library.sync("scan", true)
                     if touchmenu_instance then touchmenu_instance:updateItems() end
-                end,
+                end),
             })
         end,
     })
@@ -487,10 +487,10 @@ function Library.chooseServer(s, touchmenu_instance, on_chosen)
                 .. "\n\n" .. result
                 .. "\n\n" .. _("A wrong address, username or password is corrected in KOReader's OPDS catalog."),
             title_align = "left",
-            buttons = {
+            buttons = Guard.wrapCallbacks({
                 {{ text = _("Use it anyway"), callback = function() UIManager:close(dialog) use() end }},
                 {{ text = _("Cancel"), callback = function() UIManager:close(dialog) end }},
-            },
+            }),
         }
         UIManager:show(dialog)
     end)

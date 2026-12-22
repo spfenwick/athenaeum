@@ -490,9 +490,20 @@ do
     SleepCover.screen_height = function() return 1000 end
     history(100, 200)
     check(not SleepCover.update(), "sleep cover: not the newest: not asked for")
+    history(100, 200)
+    table.insert(ReadHistory.hist, 1, { file = far, text = "far" })
+    local ok_time, asked = pcall(SleepCover.update)
+    check(ok_time and not asked, "sleep cover: an entry without a time: no error")
     history(300, 200)
     G_reader_settings:saveSetting("screensaver_type", "random_image")
     check(not SleepCover.update(), "sleep cover: another sleep screen type: not asked for")
+    for _i, event in ipairs({ "poweroff", "reboot" }) do
+        G_reader_settings:saveSetting(event .. "_screensaver_type", "cover")
+        SleepCover.tried = {}
+        check(SleepCover.update(), "sleep cover: only shown at " .. event .. ": asked for")
+        G_reader_settings:delSetting(event .. "_screensaver_type")
+    end
+    SleepCover.tried = {}
     G_reader_settings:saveSetting("screensaver_type", "cover")
     Virtual.by_path[far].cover_full_href = nil
     check(not SleepCover.update(), "sleep cover: no full-size link: not asked for")
@@ -591,6 +602,22 @@ do
     for i, b in ipairs(Virtual.books) do moves[i] = { b.path, folder .. "/Moved " .. i .. ".epub" } end
     History.moved(moves)
     eq(Library.settings().history_cloud_set_aside, nil, "moved: not kept aside")
+
+    -- Moved at once: a file to a cloud book's path, and a saved cloud entry.
+    local c1, c2 = Virtual.books[1].path, Virtual.books[2].path
+    local old_cloud = folder .. "/Old cloud.epub"
+    ReadHistory.hist = {
+        { time = 50, file = local_file, text = "Local.epub", dim = false, select_enabled = true },
+        { time = 40, file = old_cloud, text = "Old cloud.epub", dim = false, select_enabled = false },
+    }
+    Library.save("history_cloud", { { file = old_cloud, time = 40, id = "g2" } })
+    History.moved({ { local_file, c1 }, { old_cloud, c2 } })
+    local saved = {}
+    for _i, e in ipairs(Library.settings().history_cloud or {}) do saved[#saved + 1] = e.file .. "=" .. e.time end
+    table.sort(saved)
+    local want = { c1 .. "=50", c2 .. "=40" }
+    table.sort(want)
+    eq(table.concat(saved, "|"), table.concat(want, "|"), "moved together: both saved, once each")
 
     ReadHistory.hist = {}
     ReadHistory:_flush()

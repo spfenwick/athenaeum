@@ -450,11 +450,12 @@ function Library.load()
     Covers.configure{ server = server, db_path = Library.dbPath(server), dir = covers_dir,
         wal = Device:canUseWAL() }
     local t0 = Timing.start()
-    local books, counts, files, unnamed
+    local books, counts, files, unnamed, cleared
     withStore(server, function(store)
         books, counts = store:listing()
         files = resolveFiles(store:localFiles(), folder)
         unnamed = store:unnamedFormats()
+        cleared = store:clearedMetadata()
     end)
     Virtual.covers_dir = covers_dir -- covers are covers_dir/cover_file (Virtual.coverPath)
     Timing.record("catalog: read database", Timing.since(t0), #books .. " books")
@@ -493,7 +494,7 @@ function Library.load()
     Library.loaded_key = loadKey(server, folder)
     -- Downloaded books shown with the catalog's metadata (cached rows made
     -- before it was loaded, or before it changed).
-    if not Library.fixture then Guard.call("metadata", Library.refreshCatalogMetadata) end
+    if not Library.fixture then Guard.call("metadata", Library.refreshCatalogMetadata, nil, cleared) end
 end
 
 --- Gives catalog books their file names (names.lua) and stores the ones

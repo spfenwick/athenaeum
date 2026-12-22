@@ -9,6 +9,31 @@ local eq, rmrf, mkdir, writeEpub = T.eq, T.rmrf, T.mkdir, T.writeEpub
 
 -- Matching local files -------------------------------------------------------------------
 
+-- EPUBs written otherwise: single quotes in container.xml, other prefixes or none.
+do
+    local folder = TMP .. "/epubforms"
+    rmrf(folder)
+    mkdir(folder)
+    local id = "12345678-0000-4000-8000-00000000000a"
+    writeEpub(folder .. "/single.epub", "<dc:identifier>" .. id .. "</dc:identifier><dc:title>One</dc:title>",
+        "<container><rootfiles><rootfile full-path='OEBPS/content.opf'/></rootfiles></container>")
+    writeEpub(folder .. "/plain.epub", "<identifier>urn:uuid:" .. id .. "</identifier>\n<titles>No</titles>"
+        .. "<title id='t'> Two &amp; More </title><creator>Ann</creator><creator>Bo</creator>")
+    writeEpub(folder .. "/prefix.epub", "<d-c:subtitle>No</d-c:subtitle><d-c:title>Three</d-c:title><d-c:creator>Cy</d-c:creator>")
+    local store = Store.open(TMP .. "/db/forms.sqlite3", false)
+    Matcher.scan(folder, store)
+    local files = store:localFiles()
+    store:close()
+    local function show(name)
+        local f = files[folder .. "/" .. name] or {}
+        local function text(v) return type(v) == "table" and table.concat(v, ",") or tostring(v or "") end
+        return text(f.uuids) .. "|" .. text(f.title) .. "|" .. text(f.authors)
+    end
+    eq(show("single.epub"), id .. "|One|", "single-quoted full-path read")
+    eq(show("plain.epub"), id .. "|Two & More|Ann,Bo", "elements without a prefix read")
+    eq(show("prefix.epub"), "|Three|Cy", "elements with another prefix read")
+end
+
 
 do
     local folder = TMP .. "/library"
@@ -221,6 +246,8 @@ do
     eq(Downloads.extension({ type = "application/octet-stream", href = "/opds/download/7/fb2/" }), "fb2",
         "format from a Calibre-Web link")
     eq(Downloads.extension({ href = "/files/book.DJVU" }), "djvu", "format from a file name")
+    eq(Downloads.extension({ href = "/files/book.epub?token=a.b" }), "epub", "file name before a query")
+    eq(Downloads.extension({ href = "/opds/download/7/pdf/?x=1#top" }), "pdf", "download link before a query and fragment")
     eq(Downloads.extension({ type = "application/x-unknown" }), nil, "unknown format")
     local choices = Downloads.choices({
         { type = "application/pdf", href = "/d/1/pdf/" },

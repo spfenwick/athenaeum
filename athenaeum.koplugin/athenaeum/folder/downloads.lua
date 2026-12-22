@@ -43,7 +43,8 @@ function Downloads.extension(format)
     local t = (format.type or ""):lower():gsub("%s*;.*$", "")
     local ext = TYPE_EXT[t]
     if not ext and format.href then
-        ext = format.href:match("/download/%d+/([%w]+)/?$") or format.href:match("%.([%w]+)$")
+        local href = format.href:gsub("[?#].*$", "")
+        ext = href:match("/download/%d+/([%w]+)/?$") or href:match("%.([%w]+)$")
         ext = ext and ext:lower()
     end
     return ext
