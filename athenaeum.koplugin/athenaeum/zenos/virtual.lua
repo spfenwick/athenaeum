@@ -86,11 +86,22 @@ function Virtual.isVirtual(path)
     return type(path) == "string" and Virtual.by_path[path] ~= nil
 end
 
+--- A book's authors or tags (key) as text, joined with "\n", or nil. A
+-- stored row has them so already ("_authors"): it isn't split for this.
+function Virtual.listText(book, key)
+    local text = rawget(book, "_" .. key)
+    if text == nil then
+        local list = book[key]
+        text = type(list) == "table" and table.concat(list, "\n")
+    end
+    return text and text ~= "" and text or nil
+end
+
 local function signature(folder, books)
     local parts = { folder or "" }
     for i, b in ipairs(books) do
         parts[i + 1] = table.concat({ b.id, b.filename or "", b.title or "",
-            type(b.authors) == "table" and table.concat(b.authors, "\31") or "",
+            ((Virtual.listText(b, "authors") or ""):gsub("\n", "\31")),
             b.series or "", tostring(b.series_index or "") }, "\t")
     end
     return require("ffi/sha2").md5(table.concat(parts, "\n"))

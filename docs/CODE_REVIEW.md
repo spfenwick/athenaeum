@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, findings 7, 8, 10, 11, 14 and 15 in 0.90.7, and finding 16 and the user guide in 0.90.8. Finding 13, the CI job and one comment in `quickstartcore.lua` are still to do. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, findings 7, 8, 10, 11, 14 and 15 in 0.90.7, and finding 16 and the user guide in 0.90.8. Finding 13 was fixed after 0.90.8. The CI job and one comment in `quickstartcore.lua` are still to do. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -19,13 +19,13 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 8 | `sleep` missing from Guard's lists | Half valid (status text only) | **Fixed** in 0.90.7 |
 | 11 | Symlinked library folder | Valid, wider than described | **Fixed** in 0.90.7 |
 | 10 | Handles and close errors | Mostly fixed in 0.90.4 | **Fixed** in 0.90.7 |
-| 13 | Performance | Mixed | Raw text, batched scan writes, `directory = ?` |
+| 13 | Performance | Mixed | **Fixed** after 0.90.8 |
 | 7 | Stale flags after 304 | Partly valid | **Fixed** in 0.90.7 |
 | 15 | `Sync.resolve` | Valid, low | **Fixed** in 0.90.7 |
 | 16 | Minor edge cases | Mixed, see each | **Fixed** in 0.90.8 (those worth fixing) |
 | – | Tests, CI, documentation | Valid | Guide and module list **fixed** in 0.90.8; CI job and a comment to do |
 
-Suggested order: 13, then the CI job.
+Still to do: the CI job, and the comment in `quickstartcore.lua`.
 
 ## Overall Assessment
 
@@ -162,6 +162,7 @@ Baseline checks (`scripts/test.sh`):
   - Use the raw text in `signature()` and `books()`, keeping the signature's value the same (`raw:gsub("\n", "\31")` since `_authors` is `\n`-joined while `signature()` uses `\31`), or accept that ZenOS rebuilds its listing once after the update.
   - In `Matcher.scan`, read the files first and write the results in batches. Don't wrap the whole scan in one transaction: it reads and hashes books, which would repeat finding 6.
   - Use `directory = ?` in `metadata.lua`.
+- **Status:** Fixed after 0.90.8, as planned. The listing's key keeps its value, so ZenOS doesn't rebuild after the update. A scan saves 50 files at a time, so one that's stopped loses at most the last 50. On the same PC, a first scan of 300 small files went from 38 ms to 12 ms, and listing 5,000 cloud books for ZenOS from 30 ms to 18 ms. SQLite now searches CoverBrowser's index instead of reading the whole table. `markCoversStale(ids)` wasn't changed. Not timed on a device.
 
 ---
 

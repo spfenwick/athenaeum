@@ -109,11 +109,17 @@ local function eachBookFile(folder, fn)
     end
 end
 
+-- Files read before their details are saved together: a disk sync each
+-- would be slow, and a scan that's stopped loses only the last few.
+local SCAN_BATCH = 50
+
 --- Updates the store's local_files for the folder. Returns how many files
--- were read, and how many were gone.
+-- were read, and how many were gone. The database is only locked while a
+-- batch is saved, not while files are read.
 function Matcher.scan(folder, store)
     local known = store:localFiles()
     local present, read = {}, 0
+    local batch, waiting = {}, 0
     eachBookFile(folder, function(path, name, ext, attr)
         present[path] = true
         local cached = known[path]
@@ -126,17 +132,19 @@ function Matcher.scan(folder, store)
         info = info or Matcher.fromFilename(name)
         info.mtime, info.size = attr.modification, attr.size
         info.md5 = Matcher.partialMD5(path)
-        store:setLocalFile(path, info)
-        read = read + 1
-    end)
-    local removed = 0
-    for path in pairs(known) do
-        if not present[path] then
-            store:removeLocalFile(path)
-            removed = removed + 1
+        batch[path] = info
+        read, waiting = read + 1, waiting + 1
+        if waiting >= SCAN_BATCH then
+            store:updateLocalFiles(batch, {})
+            batch, waiting = {}, 0
         end
+    end)
+    local removed = {}
+    for path in pairs(known) do
+        if not present[path] then removed[#removed + 1] = path end
     end
-    return read, removed
+    store:updateLocalFiles(batch, removed)
+    return read, #removed
 end
 
 --- KOReader's ID for a book file (util.partialMD5: a few KB read), or nil.

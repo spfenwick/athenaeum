@@ -9,6 +9,62 @@ local eq, rmrf, mkdir, writeEpub = T.eq, T.rmrf, T.mkdir, T.writeEpub
 
 -- Matching local files -------------------------------------------------------------------
 
+-- A scan saves in batches, without the database locked while files are read.
+do
+    local folder = TMP .. "/batches"
+    rmrf(folder)
+    mkdir(folder)
+    for i = 1, 120 do
+        local f = io.open(folder .. "/Ann - Book " .. i .. ".pdf", "w"); f:write("x" .. i); f:close()
+    end
+    local path = TMP .. "/db/batches.sqlite3"
+    local store = Store.open(path, false)
+    local saves, real_exclusive, inside, read_inside = 0, store.exclusive, false, false
+    store.exclusive = function(self, fn)
+        saves, inside = saves + 1, true
+        real_exclusive(self, fn)
+        inside = false
+    end
+    local real_md5 = Matcher.partialMD5
+    Matcher.partialMD5 = function(p)
+        read_inside = read_inside or inside
+        return real_md5(p)
+    end
+    eq(Matcher.scan(folder, store), 120, "batches: every file read")
+    eq(saves, 3, "batches: 120 files saved in three transactions")
+    check(not read_inside, "batches: no file read while the database is locked")
+    local after = store:localFiles()
+    local n = 0
+    for p, info in pairs(after) do
+        if info.md5 and info.title == p:match("%- (.*)%.pdf$") and info.authors[1] == "Ann" then n = n + 1 end
+    end
+    eq(n, 120, "batches: every file's own details saved")
+    saves = 0
+    eq(Matcher.scan(folder, store), 0, "batches: nothing new")
+    eq(saves, 0, "batches: nothing written")
+    os.remove(folder .. "/Ann - Book 1.pdf")
+    os.remove(folder .. "/Ann - Book 2.pdf")
+    local read, removed = Matcher.scan(folder, store)
+    check(read == 0 and removed == 2 and saves == 1, "batches: files gone removed in one transaction")
+    -- Stopped part way: what was saved is kept.
+    rmrf(folder)
+    mkdir(folder)
+    Matcher.scan(folder, store)
+    for i = 1, 70 do
+        local f = io.open(folder .. "/Bo - Book " .. i .. ".pdf", "w"); f:write("y" .. i); f:close()
+    end
+    local calls = 0
+    Matcher.partialMD5 = function(p)
+        calls = calls + 1
+        if calls == 60 then error("stopped") end
+        return real_md5(p)
+    end
+    check(not pcall(Matcher.scan, folder, store), "batches: the scan stopped")
+    Matcher.partialMD5 = real_md5
+    eq(Matcher.scan(folder, store), 20, "batches: only what wasn't saved is read again")
+    store:close()
+end
+
 -- EPUBs written otherwise: single quotes in container.xml, other prefixes or none.
 do
     local folder = TMP .. "/epubforms"

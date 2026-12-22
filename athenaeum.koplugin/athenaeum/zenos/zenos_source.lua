@@ -78,9 +78,8 @@ local function protect(feature, name, fn)
     end
 end
 
-local function joined(list)
-    if type(list) ~= "table" or #list == 0 then return nil end
-    local s = table.concat(list, "\n"):match("^%s*(.-)%s*$")
+local function trimmed(text)
+    local s = text and text:match("^%s*(.-)%s*$")
     return s ~= "" and s or nil
 end
 
@@ -113,12 +112,11 @@ local function books()
     for i, book in ipairs(Virtual.books) do
         out[i] = { file = book.path, info = {
             title = book.title,
-            authors = joined(book.authors),
+            authors = trimmed(Virtual.listText(book, "authors")),
             series = book.series,
             series_index = tonumber(book.series_index),
             language = book.language,
-            keywords = type(book.tags) == "table" and #book.tags > 0
-                and table.concat(book.tags, "\n") or nil,
+            keywords = Virtual.listText(book, "tags"),
         },
         -- Size and dates (the date added) for the date and size sorts, where
         -- ZenOS lists the book itself (the library folder, its flat view and

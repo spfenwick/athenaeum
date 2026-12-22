@@ -807,10 +807,10 @@ do
         end,
         db_conn = { prepare = function()
             local list, i, stmt = {}, 0, {}
-            function stmt:bind(n, prefix)
+            function stmt:bind(directory)
                 for path, r in pairs(rows) do
-                    if path:sub(1, n) == prefix then
-                        local dir, name = path:match("^(.*/)([^/]+)$")
+                    local dir, name = path:match("^(.*/)([^/]+)$")
+                    if dir == directory then
                         list[#list + 1] = { dir, name, r.title, r.authors, r.series, r.series_index, r.keywords }
                     end
                 end

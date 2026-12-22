@@ -98,12 +98,12 @@ function Library.refreshCatalogMetadata(bim, cleared)
     bim = bim or package.loaded["bookinfomanager"]
     if type(bim) ~= "table" or type(bim.setBookInfoProperties) ~= "function" then return {} end
     bim:openDbConnection()
-    -- One query for the folder, rather than one per book.
+    -- One query for the folder, rather than one per book. The library's
+    -- books are all directly in it, and CoverBrowser has an index on directory.
     local rows = {}
     local stmt = bim.db_conn:prepare([[SELECT directory, filename, title, authors, series,
-        series_index, keywords FROM bookinfo WHERE in_progress = 0 AND substr(directory, 1, ?) = ?;]])
-    local prefix = folder:gsub("/*$", "/")
-    stmt:bind(#prefix, prefix)
+        series_index, keywords FROM bookinfo WHERE directory = ? AND in_progress = 0;]])
+    stmt:bind((folder:gsub("/*$", "/")))
     local row = {}
     while stmt:step(row) do
         rows[row[1] .. row[2]] = { title = row[3], authors = row[4], series = row[5],

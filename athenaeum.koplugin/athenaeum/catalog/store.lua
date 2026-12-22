@@ -524,14 +524,27 @@ function Store:localFiles()
     return out
 end
 
-function Store:setLocalFile(path, info)
-    self:run([[INSERT OR REPLACE INTO local_files
-        (path, mtime, size, uuids, title, authors, md5) VALUES (?, ?, ?, ?, ?, ?, ?);]],
-        path, info.mtime, info.size, join(info.uuids), info.title, join(info.authors), info.md5)
+--- Saves files' details ({ [path] = info }) and forgets the files in
+-- removed (a list of paths), in one transaction: one disk sync.
+function Store:updateLocalFiles(files, removed)
+    if not next(files) and #removed == 0 then return end
+    self:exclusive(function()
+        withStatement(self.conn, [[INSERT OR REPLACE INTO local_files
+            (path, mtime, size, uuids, title, authors, md5) VALUES (?, ?, ?, ?, ?, ?, ?);]], function(stmt)
+            for path, info in pairs(files) do
+                stmt:reset():bind(path, info.mtime, info.size, join(info.uuids), info.title,
+                    join(info.authors), info.md5):step()
+                stmt:clearbind()
+            end
+        end)
+        withStatement(self.conn, "DELETE FROM local_files WHERE path = ?;", function(stmt)
+            for _i, path in ipairs(removed) do stmt:reset():bind(path):step() end
+        end)
+    end)
 end
 
-function Store:removeLocalFile(path)
-    self:run("DELETE FROM local_files WHERE path = ?;", path)
+function Store:setLocalFile(path, info)
+    self:updateLocalFiles({ [path] = info }, {})
 end
 
 return Store

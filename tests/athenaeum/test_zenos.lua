@@ -1088,6 +1088,40 @@ do
     eq(#ZenOS.changes, 0, "tags read on the old row: no change")
     Virtual.setCatalog("/lib", { { id = "c2", title = "Cloud Two" } })
 
+    -- The catalog's rows: ZenOS's key and list are made without splitting
+    -- their lists, and are as they'd be from the lists.
+    do
+        local path = TMP .. "/db/listtext.sqlite3"
+        os.remove(path)
+        local list = {
+            { uuid = "l1", title = "Many", authors = { "Ann", "Bo" }, tags = { "x", "y" }, languages = { "en" } },
+            { uuid = "l2", title = "None" },
+        }
+        local store = Store.open(path, false)
+        store:upsertBooks(list, 1)
+        local stored = store:listing()
+        store:close()
+        table.sort(stored, function(a, b) return a.id < b.id end)
+        for i, b in ipairs(stored) do b.file_stem, b.file_ext = "F" .. i, "epub" end
+        Virtual.setCatalog("/lib", stored)
+        local row_key = source.listingKey("/lib")
+        local infos = source.books()
+        check(rawget(stored[1], "authors") == nil and rawget(stored[1], "tags") == nil, "rows' lists not split")
+        eq(infos[1].info.authors, "Ann\nBo", "row: authors")
+        eq(infos[1].info.keywords, "x\ny", "row: tags")
+        check(infos[2].info.authors == nil and infos[2].info.keywords == nil, "row: no authors or tags")
+        Virtual.setCatalog("/lib", {
+            { id = "l1", title = "Many", authors = { "Ann", "Bo" }, file_stem = "F1", file_ext = "epub" },
+            { id = "l2", title = "None", authors = {}, file_stem = "F2", file_ext = "epub" },
+        })
+        eq(source.listingKey("/lib"), row_key, "the same key from lists as from rows")
+        eq(source.listingKey("/lib") ~= nil and Virtual.catalog_sig, require("ffi/sha2").md5(
+            "/lib\nl1\tF1.epub\tMany\tAnn\31Bo\t\t\nl2\tF2.epub\tNone\t\t\t"),
+            "the key is made as in earlier versions (no rebuild after an update)")
+        os.remove(path)
+        Virtual.setCatalog("/lib", { { id = "c2", title = "Cloud Two" } })
+    end
+
     -- Covers arriving: ZenOS drops its cached covers.
     ZenOS.changes = {}
     Covers.on_arrived({ Virtual.books[1] })
