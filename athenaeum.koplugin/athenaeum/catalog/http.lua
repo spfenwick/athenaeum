@@ -15,11 +15,11 @@ function Http.auth(server)
 end
 
 -- The message for a refused login (401 or 403), or nil. moved_to: where the
--- login wasn't sent (see request), if the server redirected there.
+-- login wasn't sent (see request), if a link or redirect led there.
 local function refused(code, moved_to)
     if code ~= 401 and code ~= 403 then return nil end
     if moved_to then
-        return "The server redirected to " .. moved_to .. ", which wants a login (" .. tostring(code)
+        return "The catalog led to " .. moved_to .. ", which wants a login (" .. tostring(code)
             .. "). The user name and password are only sent to the catalog's own address: if this is"
             .. " your server, use that address in the OPDS catalog."
     end
@@ -40,6 +40,24 @@ local function origin(url)
     return scheme, scheme .. "://" .. (parsed.host or ""):lower() .. ":" .. port
 end
 
+-- The address to ask for a catalog's link. One to http on the host of an
+-- https catalog is taken for the catalog itself, whatever its port: a server
+-- behind a reverse proxy that doesn't know its public address writes such
+-- links. It's asked at the catalog's own scheme and port, so the login is
+-- never sent over http, nor to another port.
+local function catalogUrl(server, url)
+    local socket_url = require("socket.url")
+    url = url:gsub("^%a[%w+.-]*:", string.lower) -- LuaSocket only knows lower-case schemes
+    local link, catalog = socket_url.parse(url), socket_url.parse(server.url or "")
+    if not (link and catalog and link.host and catalog.host) then return url end
+    if link.scheme ~= "http" or (catalog.scheme or ""):lower() ~= "https"
+        or link.host:lower() ~= catalog.host:lower() then
+        return url
+    end
+    return socket_url.build{ scheme = "https", host = catalog.host, port = catalog.port,
+        path = link.path, params = link.params, query = link.query }
+end
+
 -- Where a redirect from url leads, or nil and why it isn't followed.
 local function redirectTarget(url, location)
     local target = require("socket.url").absolute(url, location)
@@ -52,10 +70,11 @@ local function redirectTarget(url, location)
     return target
 end
 
--- One GET, with the server's login and KOReader's timeouts (for a file
--- download, or a large page). Redirects are followed here, not by LuaSocket:
+-- One GET, with KOReader's timeouts (for a file download, or a large page).
+-- The server's login is only sent to the catalog's own scheme, host and port:
+-- a catalog can link anywhere. Redirects are followed here, not by LuaSocket:
 -- it sends the login on to wherever they lead. Here it's left out from the
--- first redirect to another scheme, host or port on. new_sink() gives the
+-- first redirect to another origin on. new_sink() gives the
 -- sink for each request, so a redirect's own page doesn't end up in the
 -- result; it may return nil and an error.
 -- Returns LuaSocket's code (or an error message), headers and status, and
@@ -67,8 +86,16 @@ local function request(server, url, extra_headers, new_sink, file)
     local socketutil = require("socketutil")
     local headers = {}
     for k, v in pairs(extra_headers) do headers[k] = v end
-    headers["Authorization"] = Http.auth(server)
     local info = {}
+    url = catalogUrl(server, url)
+    local _scheme, first = origin(url)
+    local _scheme2, own = origin(server.url or "")
+    local auth = Http.auth(server)
+    if first == own then
+        headers["Authorization"] = auth
+    elseif auth then
+        info.moved_to = first
+    end
     if file then
         info.block_timeout, info.total_timeout = socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT,
             socketutil.FILE_TOTAL_TIMEOUT)
@@ -100,8 +127,8 @@ local function request(server, url, extra_headers, new_sink, file)
             info.refused = why
             break
         end
-        local _scheme, from = origin(url)
-        local _scheme2, to = origin(target)
+        local _scheme3, from = origin(url)
+        local _scheme4, to = origin(target)
         if from ~= to and headers["Authorization"] then
             headers["Authorization"] = nil
             info.moved_to = to

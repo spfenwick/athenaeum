@@ -883,6 +883,41 @@ do
     check(body == nil and kind == "http" and err:find("https://login.test:443", 1, true),
         "a login wanted elsewhere: says where: " .. tostring(err))
 
+    -- The first request: a link in the catalog may lead anywhere too.
+    local function link(catalog, url, expected, with_login, name)
+        account.url = catalog
+        body = get({ [expected] = { 200, nil, "ok" } }, url)
+        eq(body, "ok", name .. ": asked for " .. tostring(asked[1].url))
+        eq(asked[1].auth, with_login and auth or nil, name .. (with_login and ": login sent" or ": login not sent"))
+    end
+    local HTTPS, HTTP = "https://books.test/opds", "http://books.test/opds"
+    link(HTTPS, "HTTPS://Books.test:443/c", "https://Books.test:443/c", true, "same origin, spelt differently")
+    link(HTTP, "http://books.test/c", "http://books.test/c", true, "an http catalog")
+    link(HTTPS, "https://other.test/c", "https://other.test/c", false, "link to another host")
+    link(HTTPS, "http://other.test/c", "http://other.test/c", false, "http link to another host")
+    link(HTTPS, "https://books.test.evil.test/c", "https://books.test.evil.test/c", false, "a host that starts alike")
+    link(HTTPS, "https://books.test@evil.test/c", "https://books.test@evil.test/c", false, "the host as a user name")
+    link(HTTPS, "https://books.test:8443/c", "https://books.test:8443/c", false, "link to another https port")
+    link(HTTP, "http://books.test:8083/c", "http://books.test:8083/c", false, "http catalog, another port")
+    link(HTTP, "https://books.test/c", "https://books.test/c", false, "http catalog, https link")
+    -- As from behind a reverse proxy: asked at the catalog's own address.
+    link(HTTPS, "http://books.test/c;p?x=1&y=%20", "https://books.test/c;p?x=1&y=%20", true, "http link")
+    link(HTTPS, "http://Books.test:8083/c", "https://books.test/c", true, "http link to an internal port")
+    link("https://books.test:8443/opds", "http://books.test/c", "https://books.test:8443/c", true,
+        "http link, catalog on its own port")
+    link("https://[::1]:8443/opds", "http://[::1]/c", "https://[::1]:8443/c", true, "http link, IPv6")
+    account.url = HTTPS
+    body, err, kind = get({ ["https://other.test/c"] = { 401 } }, "https://other.test/c")
+    check(body == nil and kind == "http" and err:find("https://other.test:443", 1, true),
+        "link to a host that wants a login: says where: " .. tostring(err))
+    get({ ["https://other.test/c"] = { 302, { location = "https://books.test/b" } },
+        ["https://books.test/b"] = { 200, nil, "ok" } }, "https://other.test/c")
+    check(#asked == 2 and asked[1].auth == nil and asked[2].auth == nil, "another host leads back: still no login")
+    pages, asked = { ["https://cdn.test/book"] = { 200, nil, "bytes" } }, {}
+    check(Http.download(account, "https://cdn.test/book", TMP .. "/linked.epub") == true and asked[1].auth == nil,
+        "download link to another host: login not sent")
+    os.remove(TMP .. "/linked.epub")
+
     body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "http://books.test/b" }, "x" },
         ["http://books.test/b"] = { 200, nil, "plain" } })
     check(body == nil and kind == "http" and #asked == 1 and err:find("https to http", 1, true), "https to http: refused")

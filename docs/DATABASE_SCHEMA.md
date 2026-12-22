@@ -175,7 +175,7 @@ This is a key/value table (`getMeta` / `setMeta`).
 
 | Key | Value |
 |---|---|
-| `endpoints` | Four lines: the "all books", "new books", "all series" and stats feed URLs, discovered from the OPDS root. Empty lines mean the feed is absent. |
+| `endpoints` | Five lines: the OPDS root they were discovered from (for another root they are looked up again), then the "all books", "new books", "all series" and stats feed URLs. Empty lines mean the feed is absent. |
 | `last_full_sync` | Unix time stamp of the last full sync. It is also the `seen` stamp that sync wrote. |
 | `last_quick_sync` | Unix time of the last quick sync. |
 | `last_sync` | Unix time of the last sync of either kind. |

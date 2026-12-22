@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5 and finding 18 after it; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -11,7 +11,7 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | # | Finding | Verdict | Planned change |
 |---|---|---|---|
 | 17 | Moved catalog syncs from the old address (new) | Valid | **Fixed** in 0.90.5 |
-| 18 | Login sent to links on another host (new) | Valid | Send the login only to the catalog's origin |
+| 18 | Login sent to links on another host (new) | Valid | **Fixed** after 0.90.5 |
 | 9 | Download queue | Valid | Continue after a failed start; check again once online |
 | 6 | Write lock held during HTTP | Valid | Fetch a whole series, then write it |
 | 12 | Summary truncation, format labels | Partly valid | Cut on a character; use `Downloads.extension` |
@@ -25,7 +25,7 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 16 | Minor edge cases | Mixed, see each | See each |
 | – | Tests, CI, documentation | Valid | Fix the guide first |
 
-Suggested order: 18 (the login), then 9, 6 and 12 (visible faults), then 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
+Suggested order: 9, 6 and 12 (visible faults), then 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
 
 ## Overall Assessment
 
@@ -95,7 +95,7 @@ Baseline checks (`scripts/test.sh`):
 - **Issue:** `listingMayHaveChanged` checks `(r.covers.fetched or 0) > 0 or (r.covers.failed or 0) > 0`, omitting `(r.covers.unchanged or 0) > 0`. After **Refresh all covers** marks covers stale in memory (`b.cover_stale = true`), a batch where all covers return `304` clears `cover_stale` in SQLite but skips `Library.load()`. Scrolling then triggers on-demand `Covers.request()`, which re-downloads them unconditionally because `covers.lua` (L330) omits `etag`/`modified`.
 - **Fix:** Add `or (r.covers.unchanged or 0) > 0` to `listingMayHaveChanged`.
 - **Assessment: partly valid.** The flag does stay set in memory: `listingMayHaveChanged` returned false for a batch of 304s. The stated consequence is wrong, though: a book with a cover file is reported as ready even when it's stale, so scrolling doesn't ask for it again. By reading, only a request that already includes a stale book downloads it in full, which costs data but shows nothing wrong. `Covers.request` does omit `etag` and `modified`.
-- **Plan:** Low priority. Count `unchanged` too, but only reload after the last batch (tracking `unchanged_total` across batches so a series of 304 batches interrupted by network loss still reloads once when `not more`), as reloading a large catalog after every batch of 304s would cost more than it saves. Pass `etag` and `modified` in on-demand requests — look them up from `store` inside the `Covers.download` subprocess rather than selecting `cover_etag`/`cover_modified` into UI memory for every row in `Store:listing()`. Test both.
+- **Plan:** Low priority. Count `unchanged` too, but only reload after the last batch (tracking `unchanged_total` across batches so a series of 304 batches interrupted by network loss still reloads once when `not more`), as reloading a large catalog after every batch of 304s would cost more than it saves. Pass `etag` and `modified` in on-demand requests — look them up from `store` inside the `Covers.download` subprocess rather than selecting `cover_etag`/`cover_modified` into UI memory for every row in `Store:listing()`. Test both. Only look them up for books that still have their cover file: a 304 for one without would leave it with no cover.
 
 ### 8. `Guard` omits `"sleep"` from `"library"` cascade and `Guard.statusText()`
 - **File:** `athenaeum.koplugin/athenaeum/support/guard.lua` (L70–L76, L314–L327)
@@ -200,13 +200,14 @@ Baseline checks (`scripts/test.sh`):
 ## Found While Assessing
 
 ### 17. A moved catalog keeps syncing from the old address
-- **Status:** Fixed in 0.90.5, as planned. The other saved links (books, covers, downloads) needed no change: the full sync that follows a move rewrites them. (`docs/DATABASE_SCHEMA.md` still needs updating to note that `meta.endpoints` now stores five lines instead of four.)
+- **Status:** Fixed in 0.90.5, as planned. The other saved links (books, covers, downloads) needed no change: the full sync that follows a move rewrites them.
 - **Priority:** High.
 - **Files:** `athenaeum.koplugin/athenaeum/catalog/sync.lua` (`Sync:endpoints`), `athenaeum.koplugin/athenaeum/library.lua` (`Library.moveCatalog`)
 - **Issue:** `Sync:endpoints()` saves the catalog's full endpoint URLs in its database. When the server's address changes and the reader accepts the new one, `moveCatalog` keeps that database, and nothing clears the saved URLs. Reproduced: a full sync of a catalog moved to `https://new.test/opds` still asked `https://cwa.test/opds/…`. If the old address is gone, syncing fails; if it still answers, or now belongs to someone else, it is sent the login.
 - **Plan:** Save the catalog's root address with the endpoints and look them up again whenever it differs. This also repairs catalogs that have already been moved, which clearing them in `moveCatalog` alone would not. Check whether other saved links (covers, downloads, series) are absolute and need the same. Tests: a sync after a move only asks the new address, and a database saved by 0.90.4 is repaired.
 
 ### 18. The login is sent to links on another host
+- **Status:** Fixed after 0.90.5. The login is only sent to the catalog's own scheme, host and port. The one exception to strict matching: an `http` link to the host of an `https` catalog, whatever its port, is asked for at the catalog's own scheme, host **and port**, with the login. That covers the ports mentioned in the plan (a catalog on `:8443` whose proxy writes `http://host/…`, or an internal port), and the login still only goes to the catalog's address. `https` links to another port on the host count as another server. Redirects from `https` to `http` are still refused.
 - **Priority:** Medium.
 - **File:** `athenaeum.koplugin/athenaeum/catalog/http.lua`
 - **Issue:** 0.90.4 stopped the login following a redirect to another origin, but the first request always carries it, wherever its URL points. Reproduced: a link to `https://other.test/cover.jpg` in a catalog at `https://books.test/opds` was requested with the login.
@@ -223,6 +224,6 @@ Baseline checks (`scripts/test.sh`):
   - `USER_GUIDE.md` (L41–L42) still states that the cloud badge carries check/play/pause marks and that changing status requires downloading the book first, whereas `zenos/badge.lua` delegates status badges to ZenOS and `library/concordance.lua` (L190–L218) allows changing a cloud book's status from the details sheet.
   - `USER_GUIDE.md` (L51) mentions a *"Download EPUB / PDF…"* button rather than the `Download ›` format submenu (`library/menu.lua` L85–L97).
   - `athenaeum.koplugin/athenaeum/support/quickstartcore.lua` (L5) comment points to `athenaeum/support/quickstart.lua` instead of `athenaeum/library/quickstart.lua`.
-  - `docs/DATABASE_SCHEMA.md` (L178) still describes `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
+  - (Fixed after 0.90.5.) `docs/DATABASE_SCHEMA.md` (L178) still described `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
   - **Assessment:** All four valid.
-  - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Update `meta.endpoints` in `docs/DATABASE_SCHEMA.md`. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
+  - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
