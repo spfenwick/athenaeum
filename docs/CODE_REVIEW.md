@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, findings 7, 8, 10, 11, 14 and 15 in 0.90.7, and finding 16 and the user guide in 0.90.8. Finding 13 was fixed after 0.90.8. The CI job and one comment in `quickstartcore.lua` are still to do. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, findings 7, 8, 10, 11, 14 and 15 in 0.90.7, and finding 16 and the user guide in 0.90.8. Finding 13 was fixed after 0.90.8. The CI job is still to do. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -23,9 +23,9 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 7 | Stale flags after 304 | Partly valid | **Fixed** in 0.90.7 |
 | 15 | `Sync.resolve` | Valid, low | **Fixed** in 0.90.7 |
 | 16 | Minor edge cases | Mixed, see each | **Fixed** in 0.90.8 (those worth fixing) |
-| – | Tests, CI, documentation | Valid | Guide and module list **fixed** in 0.90.8; CI job and a comment to do |
+| – | Tests, CI, documentation | Valid | Guide and module list **fixed** in 0.90.8; CI job to do |
 
-Still to do: the CI job, and the comment in `quickstartcore.lua`.
+Still to do: the CI job.
 
 ## Overall Assessment
 
@@ -245,4 +245,4 @@ Baseline checks (`scripts/test.sh`):
   - (Fixed in 0.90.6.) `docs/DATABASE_SCHEMA.md` (L178) still described `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
   - **Assessment:** All four valid.
   - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
-  - **Status:** The guide was corrected in 0.90.8. The `quickstartcore.lua` comment is still to do, as it needs the same change in Concordance.
+  - **Status:** The guide was corrected in 0.90.8. The `quickstartcore.lua` comment was corrected after 0.90.8, here and in Concordance.
