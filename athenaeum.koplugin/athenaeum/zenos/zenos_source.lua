@@ -53,6 +53,7 @@ groups too.
 ]]
 
 local logger = require("logger")
+local _ = require("gettext")
 local Guard = require("athenaeum/support/guard")
 
 local ZenSource = {
@@ -128,9 +129,19 @@ local function books()
     return out
 end
 
+-- Shows a cloud book's details; opts: optional function giving showDetails's.
+-- An error there leaves the library on, and is still true (handled): ZenOS
+-- would try to open the book's missing file otherwise.
 local function show(path, opts)
-    if not Virtual.by_path[path] or selecting() then return false end
-    Virtual.showDetails(path, opts)
+    if not Virtual.by_path[path] then return false end
+    local ok, res = pcall(function()
+        if selecting() then return false end
+        Virtual.showDetails(path, opts and opts())
+        return true
+    end)
+    if ok then return res end
+    Guard.report("details sheet", res,
+        _("Athenæum couldn't show this book's details.\n\nDetails: Athenæum → Status, and crash.log."))
     return true
 end
 
@@ -186,14 +197,14 @@ function ZenSource.install(virtual)
         showContextMenu = protect("library", "showContextMenu", function(_menu, item)
             if type(item) ~= "table" then return false end
             local path = item.path or item.file
-            return show(path, historyOpts(item, path))
+            return show(path, function() return historyOpts(item, path) end)
         end),
         invalidate = function() books_cache = nil end,
         bookInfo = protect("library", "bookInfo", function(path, get_cover)
             return Virtual.bookInfoFor(path, get_cover)
         end),
         listingKey = protect("library", "listingKey", listingKey),
-        status = protect("library", "status", status),
+        status = protect("status", "status", status),
         history = protect("zenos", "history", history),
         badge = protect("badge", "badge", badge),
     }
@@ -209,6 +220,8 @@ function ZenSource.install(virtual)
     if not (ok_meta and res) then logger.warn("Athenaeum: ZenOS metadata integration unavailable", res) end
     -- Turned off after an error: ZenOS rebuilds its groupings without them.
     Guard.on_failure.zenos = function() ZenSource.changed() end
+    -- Statuses turned off after an error: ZenOS reads them again, as none.
+    Guard.on_failure.status = function() ZenSource.statesChanged() end
     -- Badges turned off after an error: ZenOS repaints without them.
     Guard.on_failure.badge = function() ZenSource.badgesChanged() end
     logger.info("Athenaeum: registered as a ZenOS book source")

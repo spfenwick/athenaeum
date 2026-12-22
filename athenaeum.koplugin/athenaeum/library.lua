@@ -185,11 +185,20 @@ function Library.movedServer()
     return found
 end
 
-function Library.folder()
+-- The library folder as it's set.
+local function folderSetting()
     local folder = Library.settings().folder
         or G_reader_settings:readSetting("download_dir")
         or G_reader_settings:readSetting("home_dir")
     return folder and (folder:gsub("/+$", ""))
+end
+
+--- The library folder: its real path, as KOReader's file browser lists it
+-- (through a symlink, such as Android's /sdcard, the cloud books would be in
+-- a folder that's never shown). As it's set while it isn't there.
+function Library.folder()
+    local folder = folderSetting()
+    return folder and ffiutil.realpath(folder) or folder
 end
 
 local function serverKey(server)
@@ -371,6 +380,46 @@ local function loadKey(server, folder)
         folder or "" }, "\0")
 end
 
+-- Up to 0.90.6 a library folder set as a symlink wasn't resolved: what was
+-- saved then has paths through it. The path in the folder's real path, or
+-- nil for any other path.
+local function throughLink(path, folder)
+    local set = folderSetting()
+    if set ~= folder and type(path) == "string" and path:sub(1, #set + 1) == set .. "/" then
+        return folder .. path:sub(#set + 1)
+    end
+end
+
+-- The files' details (Store:localFiles) by their real paths; the next scan
+-- saves them so.
+local function resolveFiles(files, folder)
+    if folderSetting() == folder then return files end
+    local out = {}
+    for path, info in pairs(files) do
+        local real = throughLink(path, folder)
+        if not real then out[path] = info elseif not files[real] then out[real] = info end
+    end
+    return out
+end
+
+-- The history's entries for cloud books move to their real paths.
+local function resolveHistory(folder)
+    if folderSetting() == folder then return end
+    local moves, seen = {}, {}
+    local function add(entries)
+        for _i, e in ipairs(entries or {}) do
+            local real = type(e) == "table" and not seen[e.file] and throughLink(e.file, folder)
+            if real then
+                seen[e.file] = true
+                moves[#moves + 1] = { e.file, real }
+            end
+        end
+    end
+    add(Library.settings().history_cloud)
+    add(require("readhistory").hist)
+    Library.booksMoved(moves)
+end
+
 --- Reads the catalog, matches local files, and updates the cloud books shown.
 -- Does nothing while the library is off.
 function Library.load()
@@ -399,7 +448,7 @@ function Library.load()
     local store = openStore(server)
     local books, counts = store:listing()
     Virtual.covers_dir = covers_dir -- covers are covers_dir/cover_file (Virtual.coverPath)
-    local files = store:localFiles()
+    local files = resolveFiles(store:localFiles(), folder)
     local unnamed = store:unnamedFormats()
     store:close()
     Timing.record("catalog: read database", Timing.since(t0), #books .. " books")
@@ -427,6 +476,7 @@ function Library.load()
     logger.info("Athenaeum: loaded", Library.stats)
     t0 = Timing.start()
     showCatalog(folder, cloud)
+    Guard.call("history", resolveHistory, folder)
     Library.followRenames(folder, renamed)
     Guard.call("history", History.reconcile)
     -- The catalog's books (and their full-size cover links) are known now.
@@ -514,17 +564,14 @@ local function inLibrary(path)
     return type(path) == "string" and folder ~= nil and under(path, folder)
 end
 
--- KOReader's delete dialog passes the file's real path, which can be
--- spelled differently from the library folder setting (a symlink, a
--- doubled slash). The path spelled as the library has it, or nil.
+-- The path as the library has it (Library.folder() is a real path, as are
+-- those KOReader's deletes pass), also when it's given through the symlink
+-- the folder is set as; nil when it isn't in the library folder.
 local function libraryPath(path)
     if type(path) ~= "string" then return nil end
     if inLibrary(path) then return path end
-    local folder = Library.folder()
-    local real = folder and ffiutil.realpath(folder)
-    if real and real ~= folder and under(path, real) then
-        return folder .. path:sub(#real + 1)
-    end
+    local set = folderSetting()
+    if set and under(path, set) then return Library.folder() .. path:sub(#set + 1) end
 end
 
 -- After a delete, ZenOS is told of the deleted files once the catalog is
@@ -650,7 +697,7 @@ function Library.installDeleteHooks()
     Guard.hook("delete", FileManager, "deleteSelectedFiles", function(orig, self, ...)
         local paths = {}
         for path in pairs(self.selected_files or {}) do
-            if inLibrary(path) then paths[#paths + 1] = path end
+            paths[#paths + 1] = libraryPath(path)
         end
         local books = {}
         for _i, path in ipairs(paths) do

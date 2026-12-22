@@ -243,22 +243,69 @@ do
     os.remove(stuck)
     UIManager.nextTick = function(_self, fn) fn() end
 
-    -- The library folder setting is a symlink: KOReader's delete dialog
-    -- passes the file's real path, and the cloud entry still comes back.
-    local link = TMP .. "/library-link"
-    os.execute(string.format("ln -s '%s' '%s'", folder, link))
-    Library.save("folder", link)
-    f = io.open(path, "w"); f:write("x"); f:close()
-    Library.load()
-    local link_cloud = link .. "/Ann Author - Kept Book.epub"
-    check(not Virtual.isVirtual(link_cloud), "symlinked folder: downloaded")
-    local real_file = require("ffi/util").realpath(path)
-    check(real_file and real_file:sub(1, #link) ~= link, "deleted by its real path")
-    check(FileManager.deleteFile(FileManager, real_file, true), "deleted by real path")
-    check(Virtual.isVirtual(link_cloud), "symlinked folder: cloud entry back")
-    Library.save("folder", folder)
-    os.remove(link)
-    Library.load()
+    -- The library folder setting is a symlink: the cloud books are at the
+    -- real path, where KOReader's file browser lists them, and so are the
+    -- paths it deletes.
+    do
+        local link = TMP .. "/library-link"
+        os.execute(string.format("ln -s '%s' '%s'", folder, link))
+        local real = require("ffi/util").realpath(folder)
+        local rh = require("readhistory")
+        local real_hist, saved_history = rh.hist, Library.settings().history_cloud
+        -- Saved by 0.90.6, with paths through the link: a history entry, and
+        -- a file under a name of its own, matched by what's in it.
+        local odd = "/odd-name.epub"
+        f = io.open(folder .. odd, "w"); f:write("x"); f:close()
+        local attr = lfs.attributes(folder .. odd)
+        local st = Store.open(Library.dbPath(server), false)
+        st:setLocalFile(link .. odd, { title = "Other Book", authors = { "Bo Writer" }, uuids = {},
+            mtime = attr.modification, size = attr.size, md5 = "m" })
+        st:close()
+        local kept_name = "/Ann Author - Kept Book.epub"
+        rh.hist = { { time = 5, file = link .. kept_name, text = "k", dim = false, select_enabled = false } }
+        Library.save("history_cloud", { { file = link .. kept_name, time = 5, id = "k" } })
+        Library.save("folder", link)
+        eq(Library.folder(), real, "symlinked folder: its real path")
+        Library.load()
+        eq(Virtual.folder, real, "cloud books listed at the real path")
+        check(Virtual.isVirtual(real .. kept_name) and not Virtual.isVirtual(link .. kept_name), "their entries too")
+        check(Library.on_device[real .. odd], "a file's saved details still used before the next scan")
+        eq(rh.hist[1] and rh.hist[1].file, real .. kept_name, "history entry moved to the real path")
+        eq(#rh.hist, 1, "once")
+        os.remove(folder .. odd)
+
+        -- Deleted one at a time and by selection, by either path.
+        local saved_selected = FileManager.deleteSelectedFiles
+        local saved_one = FileManager.deleteFile
+        FileManager.deleteSelectedFiles = function(self)
+            for p in pairs(self.selected_files) do os.remove(p) end
+            seen_during = Virtual.isVirtual(real .. kept_name)
+        end
+        Library.installDeleteHooks()
+        for _i, given in ipairs({ real, link }) do
+            for _j, selected in ipairs({ true, false }) do
+                f = io.open(path, "w"); f:write("x"); f:close()
+                Library.load()
+                check(not Virtual.isVirtual(real .. kept_name), "downloaded")
+                if selected then
+                    seen_during = false
+                    FileManager.deleteSelectedFiles({ selected_files = { [given .. kept_name] = true } })
+                    check(seen_during, "selected, " .. given .. ": cloud entry back for the redraw")
+                else
+                    check(FileManager.deleteFile(FileManager, given .. kept_name, true), "deleted, " .. given)
+                end
+                check(Virtual.isVirtual(real .. kept_name), "cloud entry back")
+            end
+        end
+        FileManager.deleteSelectedFiles, FileManager.deleteFile = saved_selected, saved_one
+
+        os.remove(link)
+        eq(Library.folder(), link, "folder not there: as it's set")
+        rh.hist = real_hist
+        Library.save("history_cloud", saved_history)
+        Library.save("folder", folder)
+        Library.load()
+    end
 
     -- Deleting a cloud entry or a file elsewhere doesn't reload.
     local loads, real_load = 0, Library.load

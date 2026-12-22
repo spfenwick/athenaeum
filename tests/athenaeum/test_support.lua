@@ -274,6 +274,32 @@ do
     reset()
 end
 
+-- Every feature is in Status, and turned off with the library.
+do
+    local Guard = require("athenaeum/support/guard")
+    local saved = { Guard.failed, Guard.unavailable, Guard.on_failure, Guard.notified }
+    Guard.on_failure, Guard.notified = {}, true
+    local source = io.open(REPO .. "/athenaeum.koplugin/athenaeum/support/guard.lua"):read("*a")
+    local listed = {}
+    for _i, feature in ipairs(Guard.FEATURES) do
+        listed[feature] = true
+        Guard.failed, Guard.unavailable = {}, { [feature] = { "missing" } }
+        eq(Guard.statusText(), feature .. " not started: missing", feature .. ": not started, in Status")
+        Guard.failed, Guard.unavailable = { [feature] = "bug" }, {}
+        check(Guard.statusText():find("^" .. feature .. ".*: bug$"), feature .. ": failed, in Status")
+    end
+    for feature in source:match("\nFeatures:(\n.-)\n%]%]"):gmatch("\n  (%l+) ") do
+        check(listed[feature], feature .. ": documented, so listed")
+    end
+    for feature in source:gmatch('requires%("(%l+)"') do check(listed[feature], feature .. ": checked, so listed") end
+    Guard.failed, Guard.unavailable = {}, {}
+    Guard.fail("library", "test", "boom")
+    for _i, feature in ipairs(Guard.FEATURES) do
+        eq(Guard.ok(feature), feature == "jobs", feature .. " after the library fails")
+    end
+    Guard.failed, Guard.unavailable, Guard.on_failure, Guard.notified = saved[1], saved[2], saved[3], saved[4]
+end
+
 -- Settings: their own file ----------------------------------------------------------
 
 do

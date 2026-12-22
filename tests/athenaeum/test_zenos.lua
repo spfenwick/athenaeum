@@ -945,6 +945,38 @@ do
     check(history_rows[1] and history_rows[1][1].text:find("Remove from history", 1, true),
         "Recently read: Remove from history")
 
+    -- An error in the details sheet, or in the statuses: only that is lost.
+    do
+        local Guard = require("athenaeum/support/guard")
+        local UIManager = require("ui/uimanager")
+        local ui_show, saved = UIManager.show, { Guard.failed, Guard.notified, ZenSource.state }
+        local messages = {}
+        UIManager.show = function(_self, w) table.insert(messages, w.text or "") end
+        Guard.failed, Guard.notified = {}, true
+        local cloud = "/lib/Ann, Bo - Cloud One.epub"
+        Virtual.showDetails = function() error("sheet bug") end
+        check(source.open(cloud) == true, "details fail on opening: still handled, ZenOS doesn't open the file")
+        check(source.showContextMenu(nil, { path = cloud }) == true, "and on a long-press")
+        eq(#messages, 2, "a message each time")
+        check(messages[1]:find("couldn't show", 1, true), "saying so")
+        check(Guard.ok("library") and Guard.ok("open") and Guard.ok("zenos"), "nothing turned off")
+        check(Guard.statusText():find("sheet bug", 1, true), "in Status: " .. Guard.statusText())
+        check(source.owns(cloud) and #source.books() == 1, "the cloud books stay")
+        Virtual.showDetails = function(path) shown = path end
+        shown = nil
+        check(source.open(cloud) and shown == cloud, "tried again the next time")
+
+        local told = 0
+        package.loaded["common/book_sources"].statusChanged = function() told = told + 1 end
+        ZenSource.state = function() error("status bug") end
+        eq(source.status(cloud), nil, "a status that fails: none")
+        check(not Guard.ok("status") and Guard.ok("library") and Guard.ok("zenos"), "only statuses turn off")
+        eq(told, 1, "ZenOS reads them again")
+        check(source.owns(cloud) and #source.books() == 1, "the cloud books stay")
+        package.loaded["common/book_sources"].statusChanged = nil
+        UIManager.show, Guard.failed, Guard.notified, ZenSource.state = ui_show, saved[1], saved[2], saved[3]
+    end
+
     Virtual.showDetails = real_show
     -- ZenOS asks the source wherever a book is opened or long-pressed:
     -- Athenaeum doesn't hook either itself.

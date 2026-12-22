@@ -32,13 +32,15 @@ Features:
   badge    the cover badges (ZenOS paints them, from the source's badge())
   zenos    cloud books in ZenOS's Authors, Series and Tags tabs, and the
            open and tag hooks in zenos_source.lua
+  status   reading statuses and ratings from other devices (Concordance), given
+           to ZenOS; off: ZenOS shows none for cloud books
   history  cloud books in the reading history (history.lua)
   sleep    the "Book cover" sleep screen shows a cloud book read on another
            device (zenos/sleep_cover.lua); off: KOReader's own choice
   metadata downloaded books shown with the catalog's metadata, under
            their custom metadata (Library.installCatalogMetadataHook)
   jobs     background tasks, menu actions: an error is logged and reported,
-           nothing is turned off
+           nothing is turned off (the details sheet's too: Guard.report)
 ]]
 
 local logger = require("logger")
@@ -50,6 +52,11 @@ local Guard = {
     on_failure = {}, -- feature -> function(), called once when it's turned off
     notified = false,
 }
+
+-- Every feature, in the order Status lists them. All but "jobs" depend on
+-- the library.
+Guard.FEATURES = { "library", "listing", "open", "delete", "sync", "covers", "search", "badge", "zenos",
+    "status", "history", "sleep", "metadata", "jobs" }
 
 local function pack(...) return { n = select("#", ...), ... } end
 
@@ -69,9 +76,8 @@ function Guard.fail(feature, where, err)
     end
     if feature == "library" then
         -- Everything else depends on the library.
-        for other in pairs({ listing = true, open = true, delete = true, sync = true, covers = true,
-                search = true, badge = true, zenos = true, history = true, metadata = true }) do
-            if not Guard.failed[other] then Guard.failed[other] = "library turned off" end
+        for _i, other in ipairs(Guard.FEATURES) do
+            if other ~= "jobs" and not Guard.failed[other] then Guard.failed[other] = "library turned off" end
         end
     end
     if not Guard.notified then
@@ -87,6 +93,14 @@ function Guard.fail(feature, where, err)
             end)
         end
     end
+end
+
+--- Logs an error that turns nothing off, for Status too, and shows text.
+function Guard.report(where, err, text)
+    logger.err("Athenaeum: error in", where .. ":", err)
+    Guard.failed.jobs = Guard.failed.jobs or string.format("%s: %s", where, tostring(err))
+    local ok_ui, UIManager = pcall(require, "ui/uimanager")
+    if ok_ui then UIManager:show(require("ui/widget/infomessage"):new{ text = text }) end
 end
 
 local function traceback(err)
@@ -313,8 +327,7 @@ end
 --- Lines for the Status screen ("" when all is well).
 function Guard.statusText()
     local lines = {}
-    for _i, feature in ipairs({ "library", "listing", "open", "delete", "sync", "covers", "search", "badge",
-            "zenos", "history", "metadata", "jobs" }) do
+    for _i, feature in ipairs(Guard.FEATURES) do
         if Guard.unavailable[feature] then
             table.insert(lines, string.format("%s not started: %s", feature,
                 table.concat(Guard.unavailable[feature], "; ")))

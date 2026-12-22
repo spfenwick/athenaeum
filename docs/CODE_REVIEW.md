@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, and findings 6, 9, 12 and 18 in 0.90.6; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, and findings 8, 11 and 14 after it; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -15,9 +15,9 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 9 | Download queue | Valid | **Fixed** in 0.90.6 |
 | 6 | Write lock held during HTTP | Valid | **Fixed** in 0.90.6 |
 | 12 | Summary truncation, format labels | Partly valid | **Fixed** in 0.90.6 |
-| 14 | One bug turns everything off | Valid (design choice) | Contain errors in the details sheet and status |
-| 8 | `sleep` missing from Guard's lists | Half valid (status text only) | One shared feature list |
-| 11 | Symlinked library folder | Valid, wider than described | Real paths, in two steps |
+| 14 | One bug turns everything off | Valid (design choice) | **Fixed** after 0.90.6 |
+| 8 | `sleep` missing from Guard's lists | Half valid (status text only) | **Fixed** after 0.90.6 |
+| 11 | Symlinked library folder | Valid, wider than described | **Fixed** after 0.90.6 |
 | 10 | Handles and close errors | Mostly fixed in 0.90.4 | Close statements and stores on error |
 | 13 | Performance | Mixed | Raw text, batched scan writes, `directory = ?` |
 | 7 | Stale flags after 304 | Partly valid | Count `unchanged`; send the validators |
@@ -25,7 +25,7 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 16 | Minor edge cases | Mixed, see each | See each |
 | – | Tests, CI, documentation | Valid | Fix the guide first |
 
-Suggested order: 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
+Suggested order: 10, 13, 7 and 15, then the minor cases in 16. The documentation fixes can go in at any time.
 
 ## Overall Assessment
 
@@ -99,6 +99,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Low priority. Count `unchanged` too, but only reload after the last batch (tracking `unchanged_total` across batches so a series of 304 batches interrupted by network loss still reloads once when `not more`), as reloading a large catalog after every batch of 304s would cost more than it saves. Pass `etag` and `modified` in on-demand requests — look them up from `store` inside the `Covers.download` subprocess rather than selecting `cover_etag`/`cover_modified` into UI memory for every row in `Store:listing()`. Test both. Only look them up for books that still have their cover file: a 304 for one without would leave it with no cover.
 
 ### 8. `Guard` omits `"sleep"` from `"library"` cascade and `Guard.statusText()`
+- **Status:** Fixed after 0.90.6, as planned (`Guard.FEATURES`).
 - **File:** `athenaeum.koplugin/athenaeum/support/guard.lua` (L70–L76, L314–L327)
 - **Issue:** `"sleep"` is checked in `Guard.check()` and hooked in `zenos/sleep_cover.lua`, but missing from both the `"library"` failure cascade and `Guard.statusText()`. If `"sleep"` fails or is unavailable, Status reports *"Problems since KOReader started: none"*.
 - **Fix:** Add `"sleep"` to both lists (ideally derived from a single feature-list constant).
@@ -124,6 +125,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Have `Store:run` and the longer prepared statements close on error, and add a `withStore(server, fn)` helper in `library.lua` that always closes the store. Test: a refused write followed by a successful transaction on the same connection.
 
 ### 11. `deleteSelectedFiles` hook doesn't normalize symlinked library paths
+- **Status:** Fixed after 0.90.6. Checked in the emulator with ZenOS first: with the folder set as a symlink, no cloud book was listed at all. `Library.folder()` now gives the real path, and both delete hooks accept either path. The setting itself isn't changed. Paths saved earlier through the symlink are carried over at each load: the reading history's cloud entries, and the files' saved details until the next scan replaces them. Metadata edited in ZenOS for a cloud book under the old path isn't carried over.
 - **File:** `athenaeum.koplugin/athenaeum/library.lua` (L582–L618)
 - **Issue:** `FileManager:deleteFile` normalizes paths via `libraryPath(file)` to handle symlinks/`realpath`, while `FileManager:deleteSelectedFiles` (L599) checks `inLibrary(path)` directly.
 - **Fix:** Normalize selected paths through `libraryPath(path)`.
@@ -164,6 +166,7 @@ Baseline checks (`scripts/test.sh`):
 ## Low Priority & Polish
 
 ### 14. Broad failure blast radius in `zenos_source.lua`
+- **Status:** Fixed after 0.90.6, as planned. An error in the details sheet is also shown in Status. The statuses' feature is called `status`.
 - **File:** `athenaeum.koplugin/athenaeum/zenos/zenos_source.lua` (L185–L196)
 - **Issue:** `open`, `showContextMenu`, and `status` are wrapped in `protect("library", ...)`, so a bug in the details sheet UI or Concordance status lookup turns off the entire plugin instead of just `"open"` or `"zenos"`.
 - **Assessment: valid, as a trade-off in the design.** Reproduced: one error in the details sheet turned off the library and the ten features that depend on it, so every cloud book disappears until KOReader restarts. Nothing in the git history says this was deliberate. Simply moving `open` to its own feature isn't enough: once off, ZenOS would try to open a file that doesn't exist.

@@ -76,7 +76,7 @@ function Athenaeum:init()
     if fixture then
         Virtual.details = nil
         Library.fixture = true -- the catalog never changes
-        Virtual.setCatalog(fixture.library_dir or G_reader_settings:readSetting("home_dir"),
+        Virtual.setCatalog(fixture.library_dir or Library.folder(),
             fixture.books)
         return
     end
