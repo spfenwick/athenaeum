@@ -134,6 +134,46 @@ function Store:begin() self.conn:exec("BEGIN;") end
 function Store:commit() self.conn:exec("COMMIT;") end
 function Store:rollback() pcall(self.conn.exec, self.conn, "ROLLBACK;") end
 
+-- Runs one statement, closed even when it fails (conn:exec leaves it open
+-- then, and later transactions can't be committed until it's collected).
+local function execClosed(conn, sql)
+    local stmt = conn:prepare(sql)
+    local ok, err = pcall(stmt.step, stmt)
+    stmt:close()
+    if not ok then error(err, 0) end
+end
+
+--- Runs fn holding the database's write lock, so nothing another process
+-- does under it comes in between (waits for the lock up to the busy
+-- timeout). An error undoes what fn wrote to the database and is passed on.
+function Store:exclusive(fn)
+    execClosed(self.conn, "BEGIN IMMEDIATE;")
+    local ok, err = pcall(fn)
+    if ok then ok, err = pcall(execClosed, self.conn, "COMMIT;") end
+    if not ok then
+        self:rollback()
+        error(err, 0)
+    end
+end
+
+--- Puts what's in the database's -wal file into the database itself.
+-- Returns true, false when another process is using the database, or nil
+-- and an error when it can't be read.
+function Store.checkpoint(path)
+    local ok, busy = pcall(function()
+        local conn = SQ3.open(path)
+        local done, res = pcall(function()
+            conn:set_busy_timeout(1000)
+            return conn:rowexec("PRAGMA wal_checkpoint(TRUNCATE);")
+        end)
+        conn:close()
+        if not done then error(res, 0) end
+        return res
+    end)
+    if not ok then return nil, tostring(busy) end
+    return tonumber(busy) ~= 1
+end
+
 function Store:getMeta(key)
     local row = self:run("SELECT value FROM meta WHERE key = ?;", key)
     local value = row and row[1]

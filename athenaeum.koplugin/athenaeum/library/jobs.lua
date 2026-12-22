@@ -145,8 +145,13 @@ end
 
 -- Syncs, downloads and cover downloads need KOReader's subprocess and
 -- network functions (Guard's "sync"). Without them the cached catalog is
--- still shown. True (and, unless quiet, a message) when they're off.
+-- still shown. True (and, unless quiet, a message) when they're off, or
+-- the whole library is.
 local function syncOff(quiet)
+    if Library.isOff() then
+        if not quiet then notify(Library.offReason()) end
+        return true
+    end
     if Guard.ok("sync") then return false end
     if not quiet then
         notify(_("Athenæum: syncing and downloads are off after a KOReader change. See Athenæum → Status."))
@@ -304,6 +309,7 @@ end
 --- Marks every downloaded cover out of date and downloads them all again
 -- (after a confirmation).
 function Library.refreshCovers()
+    if syncOff(false) then return end
     local server = Library.server()
     if not server then return end
     if Library.job then
@@ -330,6 +336,7 @@ end
 -- or nil. A quick sync also runs a full sync when one is due, so "full" only
 -- when quick syncs are off.
 local function syncDue()
+    if Library.isOff() then return nil end
     local server = Library.server()
     if not server then return nil end
     local quick, full = Library.quickSyncOn(), FULL_INTERVALS[Library.fullSyncMode()]
@@ -399,6 +406,11 @@ local function backgroundCheck()
 end
 local scheduledCheck = Guard.task("jobs", backgroundCheck)
 
+--- The setup wizard, if Athenæum or Concordance needs setting up (it checks).
+function Library.scheduleQuickstart()
+    UIManager:scheduleIn(QUICKSTART_DELAY, Guard.task("jobs", Library.maybeQuickstart))
+end
+
 --- The file browser opened: at startup, and again each time a book is closed.
 function Library.onFileManagerReady()
     local t_start = Timing.start()
@@ -415,8 +427,7 @@ function Library.onFileManagerReady()
     end
     -- The chosen catalog's URL changed: ask, once the browser is drawn.
     if not server then UIManager:scheduleIn(CHECK_DELAY, Guard.task("jobs", Library.askMovedServer)) end
-    -- The setup wizard, if Athenæum or Concordance needs setting up (it checks).
-    UIManager:scheduleIn(QUICKSTART_DELAY, Guard.task("jobs", Library.maybeQuickstart))
+    Library.scheduleQuickstart()
     Timing.record(reopened and "startup: plugin (reopened)" or "startup: plugin", Timing.since(t_start),
         reopened and "catalog already loaded" or "catalog load")
 end

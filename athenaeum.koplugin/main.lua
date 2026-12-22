@@ -17,6 +17,7 @@ local logger = require("logger")
 local _ = require("gettext")
 local Virtual = require("athenaeum/zenos/virtual")
 local Library = require("athenaeum/library")
+local Guard = require("athenaeum/support/guard")
 local Updater = require("athenaeum/support/updater")
 
 local Athenaeum = WidgetContainer:extend{
@@ -51,25 +52,26 @@ function Athenaeum:init()
     local first = not Virtual.installed
     if first then
         Virtual.details = Library.bookDetails
-        if not Virtual.install() then
-            local Guard = require("athenaeum/support/guard")
-            if Guard.zenos_missing then
-                local UIManager = require("ui/uimanager")
-                UIManager:nextTick(function()
-                    UIManager:show(require("ui/widget/infomessage"):new{
-                        text = require("ffi/util").template(
-                            _("Athenæum needs ZenOS %1 or later. It's turned off."), Guard.ZENOS_VERSION),
-                    })
-                end)
-            end
+        if Virtual.install() then
+            Library.installDeleteHooks()
+            Library.installCatalogMetadataHook()
+            Library.installHistory()
+        elseif Guard.zenos_missing then
+            local UIManager = require("ui/uimanager")
+            UIManager:nextTick(function()
+                UIManager:show(require("ui/widget/infomessage"):new{ text = Library.offReason() })
+            end)
         end
-        Library.installDeleteHooks()
-        Library.installCatalogMetadataHook()
-        if Virtual.installed and require("athenaeum/support/guard").ok("library") then Library.installHistory() end
     end
     -- Not in tests: an update prompt would get in their way.
     if not fixturePath() then Updater.scheduleCheck(self) end
     if self.ui.document then return end -- reader: menu only
+    if Library.isOff() then
+        -- Nothing is loaded or synced. Concordance still leaves its setup
+        -- wizard to Athenæum, so that's all that runs.
+        if not fixturePath() then Library.scheduleQuickstart() end
+        return
+    end
     local fixture = loadFixture()
     if fixture then
         Virtual.details = nil
@@ -78,7 +80,7 @@ function Athenaeum:init()
             fixture.books)
         return
     end
-    require("athenaeum/support/guard").call("jobs", Library.onFileManagerReady)
+    Guard.call("jobs", Library.onFileManagerReady)
 end
 
 function Athenaeum:addToMainMenu(menu_items)
@@ -86,19 +88,20 @@ function Athenaeum:addToMainMenu(menu_items)
 end
 
 function Athenaeum:onNetworkConnected()
-    if not self.ui.document then
-        require("athenaeum/support/guard").call("jobs", Library.onNetworkConnected)
+    if not self.ui.document and not Library.isOff() then
+        Guard.call("jobs", Library.onNetworkConnected)
     end
 end
 
 function Athenaeum:onResume()
-    if not self.ui.document then
-        require("athenaeum/support/guard").call("jobs", Library.onResume)
+    if not self.ui.document and not Library.isOff() then
+        Guard.call("jobs", Library.onResume)
     end
 end
 
 function Athenaeum:onAthenaeumSync()
-    require("athenaeum/support/guard").call("jobs", Library.sync, "quick")
+    -- Asked for (a gesture): while Athenæum is off, sync() only says so.
+    Guard.call("jobs", Library.sync, "quick")
     return true
 end
 

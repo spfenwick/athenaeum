@@ -509,7 +509,85 @@ do
     eq(Covers.cleanup(store, dir), 2, "unused cover files removed")
     check(lfs.attributes(dir .. "/" .. res.file) == nil, "removed book's cover deleted")
 
-    eq(Covers.fileFor("..x", "png"), "_/..x.png", "odd ids go in a catch-all subfolder")
+    -- File names: a safe id's never change (the covers kept stay valid);
+    -- any other id becomes a hash.
+    eq(Covers.fileFor("0F3c-1", "webp"), "0f/0F3c-1.webp", "safe id: its own name")
+    eq(Covers.fileFor("7", "png"), "_/7.png", "short id: catch-all subfolder")
+    local names = {}
+    for _i, id in ipairs({ "..x", "../../../etc/x", "https://example.org/books/1", "a/b", "a.b", "", "x\0y" }) do
+        local name = Covers.fileFor(id, "png")
+        check(name:match("^%x%x/_%x+%.png$") ~= nil and not names[name], "unsafe id hashed: " .. name)
+        eq(Covers.fileFor(id, "png"), name, "unsafe id: the same name each time")
+        names[name] = true
+    end
+    do
+        local ids = { "../../escaped", "https://example.org/books/1" }
+        store:upsertBooks({ { uuid = ids[1], title = "E", cover = "/c/e" }, { uuid = ids[2], title = "U", cover = "/c/u" } }, 300)
+        local odd = Covers.download(function() return png end, ORIGIN .. "/", store, dir,
+            { { id = ids[1], href = "/c/e" }, { id = ids[2], href = "/c/u" } })
+        eq(odd.fetched, 2, "unsafe ids: covers saved")
+        check(not lfs.attributes(TMP .. "/escaped.png"), "unsafe ids: nothing outside the covers folder")
+        for _i, id in ipairs(ids) do
+            eq(lfs.attributes(dir .. "/" .. odd.results[id].file, "mode"), "file", "unsafe id: cover in the folder")
+            eq(row(id).cover_file, odd.results[id].file, "unsafe id: cover recorded")
+        end
+        eq(Covers.cleanup(store, dir), 0, "unsafe ids: covers kept by cleanup")
+    end
+
+    -- Two processes at once. Each writes to a .part file of its own, and a
+    -- cover saved while cleanup is looking at the folder isn't removed.
+    do
+        local id = books[3].uuid
+        local final = dir .. "/" .. Covers.fileFor(id, "png")
+        local real_rename, tmp_name = os.rename, nil
+        os.rename = function(a, b) -- luacheck: ignore 122
+            if b == final then tmp_name = a end
+            return real_rename(a, b)
+        end
+        Covers.download(function() return png end, ORIGIN .. "/", store, dir, { { id = id, href = "/c" } })
+        os.rename = real_rename -- luacheck: ignore 122
+        eq(tmp_name, final .. "." .. require("ffi").C.getpid() .. ".part", "the .part file is this process's own")
+        check(not lfs.attributes(tmp_name), "and gone afterwards")
+
+        store:setCover(id, nil, nil, nil)
+        local stale_part = final .. ".99999.part"
+        local pf = io.open(stale_part, "w"); pf:write("x"); pf:close()
+        local other = Store.open(store.path, false)
+        local real_files, calls = Store.coverFiles, 0
+        store.coverFiles = function(self)
+            local used = real_files(self)
+            calls = calls + 1
+            -- Another process saves the cover right after cleanup read what's used.
+            if calls == 1 then
+                Covers.download(function() return png end, ORIGIN .. "/", other, dir, { { id = id, href = "/c" } })
+            end
+            return used
+        end
+        eq(Covers.cleanup(store, dir), 1, "cleanup: only the dead download's .part file removed")
+        store.coverFiles = nil
+        eq(calls, 2, "cleanup: checked again before removing")
+        eq(lfs.attributes(final, "mode"), "file", "cleanup: a cover saved meanwhile is kept")
+        check(not lfs.attributes(stale_part), "cleanup: .part file gone")
+        eq(row(id).cover_file, Covers.fileFor(id, "png"), "cleanup: and still recorded")
+
+        -- While another process is saving a cover (it has the write lock),
+        -- nothing is removed.
+        pf = io.open(stale_part, "w"); pf:write("x"); pf:close()
+        store.conn:set_busy_timeout(50)
+        other:exclusive(function()
+            eq(Covers.cleanup(store, dir), 0, "cleanup: nothing removed during another's save")
+        end)
+        eq(lfs.attributes(stale_part, "mode"), "file", "cleanup: its .part file left alone")
+        store.conn:set_busy_timeout(5000)
+        eq(Covers.cleanup(store, dir), 1, "cleanup: removed by the next one")
+
+        -- An error under the lock undoes what was written and lets go of it.
+        local ok = pcall(store.exclusive, store, function() store:setMeta("undone", "1") error("x") end)
+        check(not ok and store:getMeta("undone") == nil, "exclusive: an error is passed on, and undone")
+        other:setMeta("after", "1")
+        eq(store:getMeta("after"), "1", "exclusive: the lock is let go")
+        other:close()
+    end
     store:close()
 
     -- A first sync backfills every cover, a batch at a time.
@@ -703,4 +781,120 @@ do
     Covers.cleanup(store, dir)
     store:close()
     eq(Covers.sleepCoverPath(dir, B), dir .. "/sleep/" .. B .. ".png", "sleep cover: kept by cleanup")
+end
+
+-- HTTP: redirects, and where the login goes ------------------------------------------
+
+do
+    local Http = require("athenaeum/catalog/http")
+    local http = require("socket.http")
+    local real_request = http.request
+    local account = { url = "https://books.test/opds", username = "ann", password = "pw" }
+    local auth = Http.auth(account)
+    -- pages: url -> { code, headers, body }. As LuaSocket does, a page's body
+    -- goes to the sink in pieces, closed by a nil.
+    local pages, asked
+    http.request = function(r)
+        asked[#asked + 1] = { url = r.url, auth = r.headers["Authorization"], etag = r.headers["If-None-Match"] }
+        eq(r.redirect, false, "LuaSocket never follows redirects itself")
+        local p = pages[r.url]
+        if not p then return nil, "connection refused" end
+        if p[3] then
+            for i = 1, #p[3], 4 do
+                local ok, err = r.sink(p[3]:sub(i, i + 3))
+                if not ok then return nil, err end
+            end
+            if p.cut then return nil, "closed" end
+            r.sink(nil)
+        end
+        return 1, p[1], p[2] or {}, "HTTP/1.1 " .. p[1]
+    end
+    local function get(p, url, headers)
+        pages, asked = p, {}
+        return Http.get(account, url or "https://books.test/a", headers)
+    end
+
+    local body, headers, err, kind, _
+    body, _, _, headers = get({
+        ["https://books.test/a"] = { 302, { location = "/b?x=1" }, "moved page" },
+        ["https://books.test/b?x=1"] = { 308, { location = "HTTPS://Books.test:443/c" }, "moved again" },
+        ["https://Books.test:443/c"] = { 200, { etag = '"v1"' }, "the feed" },
+    })
+    -- (LuaSocket's url.absolute keeps the Location's spelling, but for the scheme.)
+    eq(body, "the feed", "same origin: only the last page's body")
+    eq(headers and headers.etag, '"v1"', "same origin: the last page's headers")
+    eq(#asked, 3, "same origin: followed")
+    check(asked[1].auth == auth and asked[2].auth == auth and asked[3].auth == auth, "same origin: login kept")
+
+    for name, target in pairs({ host = "https://evil.test/x", port = "https://books.test:8443/x" }) do
+        body = get({ ["https://books.test/a"] = { 302, { location = target } }, [target] = { 200, nil, "ok" } })
+        eq(body, "ok", "another " .. name .. ": followed")
+        check(asked[1].auth == auth and asked[2].auth == nil, "another " .. name .. ": login not sent")
+    end
+    account.url = "http://books.test/opds"
+    body = get({ ["http://books.test/a"] = { 301, { location = "https://books.test/a" } },
+        ["https://books.test/a"] = { 200, nil, "ok" } }, "http://books.test/a")
+    check(body == "ok" and asked[1].auth == auth and asked[2].auth == nil, "another scheme: login not sent")
+    account.url = "https://books.test/opds"
+    get({ ["https://books.test/a"] = { 302, { location = "//evil.test/x" } },
+        ["https://evil.test/x"] = { 302, { location = "https://books.test/b" } },
+        ["https://books.test/b"] = { 200, nil, "ok" } })
+    check(#asked == 3 and asked[2].auth == nil and asked[3].auth == nil, "sent back by another host: still no login")
+    body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "https://login.test/x" } },
+        ["https://login.test/x"] = { 401 } })
+    check(body == nil and kind == "http" and err:find("https://login.test:443", 1, true),
+        "a login wanted elsewhere: says where: " .. tostring(err))
+
+    body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "http://books.test/b" }, "x" },
+        ["http://books.test/b"] = { 200, nil, "plain" } })
+    check(body == nil and kind == "http" and #asked == 1 and err:find("https to http", 1, true), "https to http: refused")
+    body, _, kind = get({ ["https://books.test/a"] = { 302, { location = "file:///etc/passwd" } } })
+    check(body == nil and kind == "http" and #asked == 1, "neither http nor https: refused")
+    body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "/a" } } })
+    check(body == nil and kind == "http" and err:find("Too many redirects", 1, true), "a redirect loop ends")
+    eq(#asked, 6, "after five redirects")
+    body, err, kind = get({ ["https://books.test/a"] = { 302 } })
+    check(body == nil and kind == "http" and err:find("302", 1, true), "a redirect to nowhere is an error")
+
+    body, _, kind = get({ ["https://books.test/a"] = { 304 } }, nil, { ["If-None-Match"] = '"v1"' })
+    check(body == nil and kind == "not_modified" and asked[1].etag == '"v1"', "304")
+    body, _, kind = get({ ["https://books.test/a"] = { 302, { location = "/b" }, "moved" },
+        ["https://books.test/b"] = { 304 } }, nil, { ["If-None-Match"] = '"v1"' })
+    check(body == nil and kind == "not_modified" and asked[2].etag == '"v1"', "304 after a redirect")
+    _, err, kind = get({ ["https://books.test/a"] = { 401 } })
+    check(kind == "http" and err:find("refused the user name", 1, true), "a refused login")
+    _, _, kind = get({ ["https://books.test/a"] = { 302, { location = "/gone" } } })
+    eq(kind, "network", "not reached after a redirect: a network error")
+
+    -- Downloads: only the last page is in the file; on failure there's none.
+    local path = TMP .. "/redirected.epub"
+    local function download(p, to)
+        pages, asked = p, {}
+        return Http.download(account, "https://books.test/a", to or path)
+    end
+    local moved = { 302, { location = "https://cdn.test/book" }, "a long page saying the book is somewhere else" }
+    check(download({ ["https://books.test/a"] = moved, ["https://cdn.test/book"] = { 200, nil, "book bytes" } }) == true,
+        "download: redirect followed")
+    local f = io.open(path, "rb")
+    eq(f and f:read("*a"), "book bytes", "download: nothing of the redirect's page in the file")
+    if f then f:close() end
+    check(asked[1].auth == auth and asked[2].auth == nil, "download: login not sent to another host")
+    for name, p in pairs({
+        ["server error"] = { 500, nil, "error page" }, ["cut short"] = { 200, nil, "book by", cut = true },
+        ["refused redirect"] = { 302, { location = "http://cdn.test/book" }, "moved" }, ["no body"] = { 404 },
+    }) do
+        local ok, derr = download({ ["https://books.test/a"] = p })
+        check(not ok and type(derr) == "string", "download, " .. name .. ": " .. tostring(derr))
+        check(not lfs.attributes(path), "download, " .. name .. ": no file left")
+    end
+    local ok, derr = download({}, TMP .. "/no-such-folder/x")
+    check(not ok and derr:find("Can't write", 1, true) and #asked == 0, "download: a file that can't be written")
+    if lfs.attributes("/dev/full") then
+        local real_remove = os.remove
+        os.remove = function() end -- luacheck: ignore 122 (it's a device)
+        ok, derr = download({ ["https://books.test/a"] = { 200, nil, "book bytes" } }, "/dev/full")
+        os.remove = real_remove -- luacheck: ignore 122
+        check(not ok and derr:find("Can't write", 1, true), "download: a full disk is an error: " .. tostring(derr))
+    end
+    http.request = real_request
 end

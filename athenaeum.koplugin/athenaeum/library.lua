@@ -70,6 +70,21 @@ local Library = {
 -- here while it loads.
 package.loaded["athenaeum/library"] = Library
 
+--- Whether the whole library is off: the startup check failed (no ZenOS, or
+-- one too old), or an error turned it off. Nothing is then loaded, synced or
+-- set up; the menu, Status and updates still work.
+function Library.isOff()
+    return not Guard.ok("library")
+end
+
+--- Why, for a message.
+function Library.offReason()
+    if Guard.zenos_missing then
+        return T(_("Athenæum needs ZenOS %1 or later. It's turned off."), Guard.ZENOS_VERSION)
+    end
+    return _("Athenæum is turned off after a KOReader or ZenOS change. See Athenæum → Status.")
+end
+
 -- Settings ----------------------------------------------------------------------
 
 -- In settings/athenaeum/settings.lua and shared.lua (see support/settings.lua).
@@ -191,28 +206,64 @@ function Library.coversDir(server)
     return DataStorage:getSettingsDir() .. "/athenaeum/" .. serverKey(server) .. "-covers"
 end
 
+--- Why the catalog's database and covers can't be moved now: a job has
+-- them open (a sync, or a cover download). Nil when they can.
+function Library.catalogBusy()
+    if Library.job then return "a sync is running" end
+    if Covers.busy() or Covers.sleep_job then return "covers are being downloaded" end
+end
+
+-- Renames each { from, to } in order; if one fails, those done are put back.
+-- Returns true, or false and an error.
+local function renameAll(moves)
+    for i, move in ipairs(moves) do
+        local ok, err = os.rename(move[1], move[2])
+        if not ok then
+            for j = i - 1, 1, -1 do
+                local back, berr = os.rename(moves[j][2], moves[j][1])
+                if not back then logger.err("Athenaeum: couldn't put back", moves[j][1], berr) end
+            end
+            return false, tostring(err)
+        end
+    end
+    return true
+end
+
 --- Moves the catalog database and covers kept for one catalog (a saved
 -- choice, old) to another's (new: its URL changed), so the same library at
--- a new address keeps its books and covers. Not while a job runs (it
--- may have the database open). Returns true, or false and why; a
--- database already there for new is left alone (nothing is moved).
+-- a new address keeps its books and covers. Not while a job runs (see
+-- catalogBusy). Returns true, or false and why, with everything where it
+-- was; a database already there for new is left alone (nothing is moved).
 function Library.moveCatalog(old, new)
-    if Library.job then return false, "a sync is running" end
+    local busy = Library.catalogBusy()
+    if busy then return false, busy end
     local from, to = Library.dbPath(old), Library.dbPath(new)
     if from == to then return true end
     if lfs.attributes(to, "mode") then return false, "a catalog database is already there" end
-    if lfs.attributes(from, "mode") then
-        local ok, err = os.rename(from, to)
-        if not ok then return false, err end
-        for _i, ext in ipairs({ "-wal", "-shm" }) do
-            if lfs.attributes(from .. ext, "mode") then os.rename(from .. ext, to .. ext) end
+    local moves = {}
+    local covers_from, covers_to = Library.coversDir(old), Library.coversDir(new)
+    if lfs.attributes(covers_from, "mode") == "directory" then
+        lfs.rmdir(covers_to) -- only if it's there and empty
+        if lfs.attributes(covers_to, "mode") then
+            logger.warn("Athenaeum: covers already at", covers_to, "- not moved")
+        else
+            table.insert(moves, { covers_from, covers_to })
         end
     end
-    local covers_from, covers_to = Library.coversDir(old), Library.coversDir(new)
-    if lfs.attributes(covers_from, "mode") == "directory" and not lfs.attributes(covers_to, "mode") then
-        os.rename(covers_from, covers_to)
+    if lfs.attributes(from, "mode") then
+        -- Everything into the database file itself, so that nothing is lost
+        -- without its -wal. One SQLite can't read is moved as it is.
+        local done, err = Store.checkpoint(from)
+        if done == false then return false, "the catalog database is in use" end
+        if done == nil then logger.warn("Athenaeum: moving a catalog database that can't be read:", err) end
+        for _i, ext in ipairs({ "-wal", "-shm", "-journal" }) do
+            os.remove(to .. ext) -- a leftover would be applied to the moved database
+            if lfs.attributes(from .. ext, "mode") then table.insert(moves, { from .. ext, to .. ext }) end
+        end
+        -- Last: cut short before this, the move can be done again.
+        table.insert(moves, { from, to })
     end
-    return true
+    return renameAll(moves)
 end
 
 local function openStore(server)
@@ -238,6 +289,7 @@ end
 -- controller, which may still be reading that part of the screen.
 function Library.loadShowingProgress(touchmenu_instance)
     if touchmenu_instance then touchmenu_instance:closeMenu() end
+    if Library.isOff() then return end
     local InfoMessage = require("ui/widget/infomessage")
     local msg = InfoMessage:new{ text = _("Loading cloud books…"), dismissable = false }
     UIManager:show(msg)
@@ -320,7 +372,9 @@ local function loadKey(server, folder)
 end
 
 --- Reads the catalog, matches local files, and updates the cloud books shown.
+-- Does nothing while the library is off.
 function Library.load()
+    if Library.isOff() then return end
     local server, folder = Library.server(), Library.folder()
     Library.loaded_key = nil -- set once loaded
     Library.applyBadges()

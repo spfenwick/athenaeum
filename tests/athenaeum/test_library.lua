@@ -4,7 +4,8 @@ Run by test_athenaeum.lua, which passes its shared helpers (T).
 ]]
 
 local T = ...
-local TMP, ZenOS, lfs, Store, Virtual = T.TMP, T.ZenOS, T.lfs, T.Store, T.Virtual
+local REPO, TMP, ZenOS, lfs = T.REPO, T.TMP, T.ZenOS, T.lfs
+local Store, Virtual, Covers = T.Store, T.Virtual, T.Covers
 local check, eq, rmrf, mkdir = T.check, T.eq, T.rmrf, T.mkdir
 
 -- Deleting a downloaded book makes it a cloud book again -------------------------------
@@ -870,6 +871,99 @@ do
     check(not Library.moveCatalog(new, { url = "https://fourth.example.org/opds" }), "not moved while a job runs")
     Library.job = nil
 
+    -- Nor while covers are being downloaded.
+    local fourth = { url = "https://fourth.example.org/opds", username = "u" }
+    Covers.job = { pid = 1, fd = 1, books = {} }
+    check(not Library.moveCatalog(new, fourth), "not moved while covers download")
+    Covers.job, Covers.sleep_job = nil, { pid = 1, fd = 1 }
+    check(not Library.moveCatalog(new, fourth), "nor while the sleep screen's cover does")
+    Covers.sleep_job = nil
+    check(lfs.attributes(Library.dbPath(new), "mode") == "file", "nothing moved")
+
+    -- Changes still in the -wal file move too, and if part of the move
+    -- fails, everything goes back.
+    do
+        local third = { url = "https://wal.example.org/opds", username = "u" }
+        local db3, db4 = Library.dbPath(third), Library.dbPath(fourth)
+        -- A copy of a database in use: its last changes are only in -wal (as
+        -- when KOReader was killed).
+        local src = TMP .. "/db/wal.sqlite3"
+        local st = Store.open(src, true)
+        st:setMeta("kept", "yes")
+        check((lfs.attributes(src .. "-wal", "size") or 0) > 0, "test: changes in -wal")
+        os.execute(string.format("cp '%s' '%s' && cp '%s-wal' '%s-wal'", src, db3, src, db3))
+        st:close()
+        mkdir(Library.coversDir(third))
+        local c = assert(io.open(Library.coversDir(third) .. "/1.jpg", "w")) c:write("jpg") c:close()
+        c = assert(io.open(db4 .. "-wal", "w")) c:write("leftover") c:close()
+
+        local real_rename = os.rename
+        os.rename = function(a, b) -- luacheck: ignore 122
+            if a == db3 then return nil, "simulated" end
+            return real_rename(a, b)
+        end
+        local moved, why = Library.moveCatalog(third, fourth)
+        os.rename = real_rename -- luacheck: ignore 122
+        check(not moved and why == "simulated", "a failed rename is reported")
+        check(lfs.attributes(db3, "mode") == "file" and not lfs.attributes(db4, "mode"), "failed: database where it was")
+        check(lfs.attributes(Library.coversDir(third) .. "/1.jpg", "mode") == "file"
+            and not lfs.attributes(Library.coversDir(fourth), "mode"), "failed: covers put back")
+        os.rename = function(a, b) -- luacheck: ignore 122
+            if a == Library.coversDir(third) then return nil, "simulated" end
+            return real_rename(a, b)
+        end
+        moved = Library.moveCatalog(third, fourth)
+        os.rename = real_rename -- luacheck: ignore 122
+        check(not moved and lfs.attributes(db3, "mode") == "file", "covers can't be moved: nor is the database")
+
+        -- In use by another process: not moved.
+        local user = Store.open(db3, true)
+        user:begin()
+        user:getMeta("kept")
+        local writer = Store.open(db3, true)
+        writer:setMeta("more", "1")
+        moved, why = Library.moveCatalog(third, fourth)
+        check(not moved and why:find("in use", 1, true) and lfs.attributes(db3, "mode") == "file", "in use: not moved")
+        user:rollback()
+        user:close()
+        writer:close()
+
+        check(Library.moveCatalog(third, fourth) == true, "then moved")
+        check(not lfs.attributes(db3, "mode") and not lfs.attributes(db3 .. "-wal", "mode"), "nothing left behind")
+        st = Store.open(db4, true)
+        eq(st:getMeta("kept"), "yes", "what was only in -wal moved with it")
+        st:close()
+        check(lfs.attributes(Library.coversDir(fourth) .. "/1.jpg", "mode") == "file", "and the covers")
+        for _i, ext in ipairs({ "", "-wal", "-shm" }) do os.remove(db4 .. ext) end
+        rmrf(Library.coversDir(fourth))
+    end
+
+    -- "Use it" while a job runs: waits for it, unless another catalog is
+    -- chosen meanwhile.
+    do
+        local real_schedule, real_move, real_notify = UIManager.scheduleIn, Library.moveCatalog, Library.notify
+        local later, moves = nil, 0
+        UIManager.scheduleIn = function(_self, _s, fn) later = fn end
+        Library.moveCatalog = function() moves = moves + 1 return true end
+        Library.notify = function() end
+        Library.save("server", Library.serverChoice(old))
+        Library.job = { mode = "full" }
+        Library.useMovedServer(Library.settings().server, new)
+        check(moves == 0 and later and Library.isChosen(old, Library.settings().server), "a job runs: waits")
+        local wait = later
+        Library.job = nil
+        Library.save("server", Library.serverChoice(other))
+        wait()
+        check(moves == 0 and Library.isChosen(other, Library.settings().server), "another catalog chosen: left alone")
+        Library.save("server", Library.serverChoice(old))
+        Library.job = { mode = "full" }
+        Library.useMovedServer(Library.settings().server, new)
+        Library.job = nil
+        later()
+        check(moves == 1 and Library.isChosen(new, Library.settings().server), "the job done: moved")
+        UIManager.scheduleIn, Library.moveCatalog, Library.notify = real_schedule, real_move, real_notify
+    end
+
     -- Two catalogs with the title, or a choice without one: not asked.
     Library.save("server", { url = "https://gone.example.org/opds", username = "u", title = "My Library" })
     catalogs({ new, { title = "My Library", url = "https://b.example.org/opds", username = "u" } })
@@ -1049,6 +1143,34 @@ do
     check(dialog().title:find("Sync server: Home", 1, true), "both in the summary")
     tap("Finish")
     check(c_done and c_synced and Library.settings().quickstart_done, "both marked done, Concordance's sync started")
+
+    -- Without ZenOS (or with one too old): Athenæum's steps are left out,
+    -- and Concordance's still run, saying why.
+    do
+        local Guard = require("athenaeum/support/guard")
+        local real_unavailable, real_missing = Guard.unavailable, Guard.zenos_missing
+        Guard.unavailable, Guard.zenos_missing = { library = { "needs ZenOS" } }, true
+        Library.save("server", nil)
+        Library.save("quickstart_done", nil)
+        check(not Library.quickstartNeeded(), "no ZenOS: Athenæum needs no setting up")
+        c_done = true
+        check(Library.runQuickstart() == false, "no ZenOS, Concordance set up: no wizard")
+        c_done, c_synced = false, false
+        Library.runQuickstart()
+        check(dialog().title:find("^Set up Concordance") and dialog().title:find("needs ZenOS", 1, true),
+            "no ZenOS: Concordance's wizard, saying Athenæum is off")
+        tap("Set up now")
+        check(dialog().title:find("Sync server", 1, true), "no ZenOS: straight to Concordance's steps")
+        tap("Use Home")
+        tap("Finish")
+        check(c_done and c_synced and not Library.settings().quickstart_done,
+            "no ZenOS: only Concordance marked done (Athenæum's steps come once ZenOS is there)")
+        local n_shown = #shown
+        check(Library.runQuickstart({ from_menu = true }) == false and #shown == n_shown + 1
+            and shown[#shown].text:find("needs ZenOS", 1, true), "no ZenOS: Set up… in the menu only says so")
+        Guard.unavailable, Guard.zenos_missing = real_unavailable, real_missing
+        Library.save("quickstart_done", true)
+    end
     package.loaded["concordance/quickstart"] = nil
 
     -- Choosing the catalog in the menu: checked first.
@@ -1079,4 +1201,104 @@ do
     NetworkMgr.isConnected, Http.get, Library.sync = real.connected, real.get, real.sync
     Library.loadShowingProgress, Library.load = real.load_progress, real.load
     package.loaded["ui/trapper"] = real.trapper
+end
+
+-- main.lua: with ZenOS missing or too old, or the library turned off, nothing runs --------
+
+do
+    local Library = require("athenaeum/library")
+    local Guard = require("athenaeum/support/guard")
+    local Updater = require("athenaeum/support/updater")
+    local UIManager = require("ui/uimanager")
+    local Subprocess = require("athenaeum/support/subprocess")
+    local Plugin = assert(loadfile(REPO .. "/athenaeum.koplugin/main.lua"))()
+    local real, calls, shown = {}, {}, {}
+    local function spy(target, name, result)
+        table.insert(real, { target, name, target[name] })
+        target[name] = function() calls[name] = (calls[name] or 0) + 1 return result end
+    end
+    for _i, name in ipairs({ "installDeleteHooks", "installCatalogMetadataHook", "installHistory",
+            "onFileManagerReady", "onNetworkConnected", "onResume", "scheduleQuickstart" }) do
+        spy(Library, name)
+    end
+    spy(Updater, "scheduleCheck")
+    spy(Store, "open")
+    spy(Subprocess, "start")
+    spy(Virtual, "setCatalog")
+    table.insert(real, { package.loaded, "ui/widget/notification", package.loaded["ui/widget/notification"] })
+    table.insert(real, { UIManager, "nextTick", UIManager.nextTick })
+    table.insert(real, { UIManager, "show", UIManager.show })
+    table.insert(real, { Virtual, "installed", Virtual.installed })
+    table.insert(real, { Virtual, "details", Virtual.details })
+    table.insert(real, { Guard, "unavailable", Guard.unavailable })
+    table.insert(real, { Guard, "failed", Guard.failed })
+    table.insert(real, { Guard, "zenos_missing", Guard.zenos_missing })
+    table.insert(real, { Virtual, "install", Virtual.install })
+    local notified = {}
+    package.loaded["ui/widget/notification"] = {
+        SOURCE_ALWAYS_SHOW = 1, notify = function(_self, text) notified[#notified + 1] = text end,
+    }
+    UIManager.nextTick = function(_self, fn) fn() end
+    UIManager.show = function(_self, w) shown[#shown + 1] = w.text end
+    local function plugin(document)
+        return setmetatable({ ui = { document = document, menu = { registerToMainMenu = function() end } } },
+            { __index = Plugin })
+    end
+    local function events(p)
+        p:onNetworkConnected()
+        p:onResume()
+        return p:onAthenaeumSync()
+    end
+    local HOOKS = { "installDeleteHooks", "installCatalogMetadataHook", "installHistory" }
+
+    for _i, version in ipairs({ "4.4.2", false }) do
+        local name = "ZenOS " .. tostring(version) .. ": "
+        ZenOS.setVersion(version)
+        Virtual.installed, Guard.failed, calls, shown, notified = false, {}, {}, {}, {}
+        local p = plugin()
+        p:init()
+        check(#shown == 1 and shown[1]:find("needs ZenOS 4.5.0", 1, true), name .. "says it's off")
+        eq(events(p), true, name .. "the sync gesture is handled")
+        for _j, hook in ipairs(HOOKS) do eq(calls[hook], nil, name .. "no " .. hook) end
+        for _j, fn in ipairs({ "onFileManagerReady", "onNetworkConnected", "onResume" }) do
+            eq(calls[fn], nil, name .. "no " .. fn)
+        end
+        check(#notified == 1 and notified[1]:find("needs ZenOS", 1, true), name .. "the gesture says why")
+        Library.load()
+        Library.syncIfDue()
+        check(not calls.open and not calls.start and not calls.setCatalog, name .. "no database, no job, no books")
+        eq(calls.scheduleQuickstart, 1, name .. "Concordance's wizard still gets its turn")
+        eq(calls.scheduleCheck, 1, name .. "updates are still checked for")
+        eq(Library.statusSummary(), "Status: turned off", name .. "Status says so")
+        check(Guard.statusText():find("needs ZenOS", 1, true), name .. "and why")
+        local items = {}
+        p:addToMainMenu(items)
+        check(items.athenaeum and #items.athenaeum.sub_item_table_func() > 0, name .. "the menu opens")
+        p:init()
+        eq(#shown, 1, name .. "said once")
+    end
+    ZenOS.setVersion("4.5.0")
+
+    -- With ZenOS: everything, as before.
+    Virtual.install = function() Guard.zenos_missing = false return true end
+    Virtual.installed, Guard.unavailable, Guard.failed, calls, shown = false, {}, {}, {}, {}
+    local real_sync, synced = Library.sync, nil
+    Library.sync = function(mode) synced = mode end
+    local p = plugin()
+    p:init()
+    events(p)
+    for _j, fn in ipairs({ HOOKS[1], HOOKS[2], HOOKS[3], "onFileManagerReady", "onNetworkConnected", "onResume" }) do
+        eq(calls[fn], 1, "with ZenOS: " .. fn)
+    end
+    check(synced == "quick" and #shown == 0, "with ZenOS: the gesture syncs")
+    Library.sync = real_sync
+
+    -- Turned off later by an error: nothing more runs.
+    Guard.failed, calls = { library = "boom" }, {}
+    events(p)
+    p:init()
+    check(not calls.onNetworkConnected and not calls.onResume and not calls.onFileManagerReady and not calls.start,
+        "turned off by an error: nothing more runs")
+
+    for i = #real, 1, -1 do real[i][1][real[i][2]] = real[i][3] end
 end

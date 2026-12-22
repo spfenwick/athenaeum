@@ -14,34 +14,102 @@ function Http.auth(server)
     return "Basic " .. mime.b64(server.username .. ":" .. (server.password or ""))
 end
 
--- The message for a refused login (401 or 403), or nil.
-local function refused(code)
-    if code == 401 or code == 403 then
-        return "The server refused the user name or password (" .. tostring(code) .. ")."
+-- The message for a refused login (401 or 403), or nil. moved_to: where the
+-- login wasn't sent (see request), if the server redirected there.
+local function refused(code, moved_to)
+    if code ~= 401 and code ~= 403 then return nil end
+    if moved_to then
+        return "The server redirected to " .. moved_to .. ", which wants a login (" .. tostring(code)
+            .. "). The user name and password are only sent to the catalog's own address: if this is"
+            .. " your server, use that address in the OPDS catalog."
     end
+    return "The server refused the user name or password (" .. tostring(code) .. ")."
 end
 
--- One GET into sink, with the server's login and KOReader's timeouts (for
--- a file download, or a large page). Returns LuaSocket's code, headers and
--- status, then the timeouts used.
-local function request(server, url, headers, sink, file)
+local REDIRECTS = { [301] = true, [302] = true, [303] = true, [307] = true, [308] = true }
+local MAX_REDIRECTS = 5
+local PORTS = { http = "80", https = "443" }
+
+-- A URL's scheme, and its origin ("https://host:443"): a login is only sent
+-- to the origin it's for.
+local function origin(url)
+    local parsed = require("socket.url").parse(url) or {}
+    local scheme = (parsed.scheme or ""):lower()
+    local port = parsed.port
+    if not port or port == "" then port = PORTS[scheme] or "" end
+    return scheme, scheme .. "://" .. (parsed.host or ""):lower() .. ":" .. port
+end
+
+-- Where a redirect from url leads, or nil and why it isn't followed.
+local function redirectTarget(url, location)
+    local target = require("socket.url").absolute(url, location)
+    target = target:gsub("^%a[%w+.-]*:", string.lower) -- LuaSocket only knows lower-case schemes
+    local scheme = origin(target)
+    if not PORTS[scheme] then return nil, "Refused a redirect to an address that isn't http or https." end
+    if origin(url) == "https" and scheme ~= "https" then
+        return nil, "Refused a redirect from https to http, which isn't secure."
+    end
+    return target
+end
+
+-- One GET, with the server's login and KOReader's timeouts (for a file
+-- download, or a large page). Redirects are followed here, not by LuaSocket:
+-- it sends the login on to wherever they lead. Here it's left out from the
+-- first redirect to another scheme, host or port on. new_sink() gives the
+-- sink for each request, so a redirect's own page doesn't end up in the
+-- result; it may return nil and an error.
+-- Returns LuaSocket's code (or an error message), headers and status, and
+-- { block_timeout, total_timeout (those used), moved_to (the other origin,
+-- without the login), refused (why a redirect wasn't followed) }.
+local function request(server, url, extra_headers, new_sink, file)
     local http = require("socket.http")
     local socket = require("socket")
     local socketutil = require("socketutil")
+    local headers = {}
+    for k, v in pairs(extra_headers) do headers[k] = v end
     headers["Authorization"] = Http.auth(server)
-    local block_timeout, total_timeout
+    local info = {}
     if file then
-        block_timeout, total_timeout = socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT,
+        info.block_timeout, info.total_timeout = socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT,
             socketutil.FILE_TOTAL_TIMEOUT)
     else
-        block_timeout, total_timeout = socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT,
+        info.block_timeout, info.total_timeout = socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT,
             socketutil.LARGE_TOTAL_TIMEOUT)
     end
-    local code, resp_headers, status = socket.skip(1, http.request{
-        url = url, method = "GET", headers = headers, sink = sink,
-    })
+    local code, resp_headers, status
+    local redirects = 0
+    while true do
+        local sink, serr = new_sink()
+        if not sink then
+            code, resp_headers, status = serr, nil, nil
+            break
+        end
+        code, resp_headers, status = socket.skip(1, http.request{
+            url = url, method = "GET", headers = headers, sink = sink, redirect = false,
+        })
+        local location = REDIRECTS[code] and resp_headers and resp_headers.location
+        location = location and location:gsub("%s", "") or ""
+        if location == "" then break end
+        if redirects >= MAX_REDIRECTS then
+            info.refused = "Too many redirects."
+            break
+        end
+        redirects = redirects + 1
+        local target, why = redirectTarget(url, location)
+        if not target then
+            info.refused = why
+            break
+        end
+        local _scheme, from = origin(url)
+        local _scheme2, to = origin(target)
+        if from ~= to and headers["Authorization"] then
+            headers["Authorization"] = nil
+            info.moved_to = to
+        end
+        url = target
+    end
     socketutil:reset_timeout()
-    return code, resp_headers, status, block_timeout, total_timeout
+    return code, resp_headers, status, info
 end
 
 --- Returns body, nil, nil and the response headers (lower-case names), or
@@ -51,20 +119,23 @@ end
 -- settings. extra_headers: more request headers (If-None-Match...).
 function Http.get(server, url, extra_headers)
     local ltn12 = require("ltn12")
-    local sink = {}
+    local chunks
     local headers = {
         ["Accept-Encoding"] = "identity",
         ["Accept"] = "application/atom+xml, application/xml;q=0.9, image/*;q=0.8, */*;q=0.5",
     }
     for k, v in pairs(extra_headers or {}) do headers[k] = v end
-    local code, resp_headers, status = request(server, url, headers, ltn12.sink.table(sink))
-    if code == 200 then return table.concat(sink), nil, nil, resp_headers or {} end
+    local code, resp_headers, status, info = request(server, url, headers, function()
+        chunks = {}
+        return ltn12.sink.table(chunks)
+    end)
+    if code == 200 then return table.concat(chunks), nil, nil, resp_headers or {} end
     if code == 304 then return nil, "not modified", "not_modified" end
     -- Without an HTTP status, the server wasn't reached (no network, timeout).
     if type(code) ~= "number" then
         return nil, "Network error: " .. tostring(code or status), "network"
     end
-    return nil, refused(code) or ("Request failed: " .. tostring(status or code) .. " " .. url), "http"
+    return nil, info.refused or refused(code, info.moved_to) or ("Request failed: " .. tostring(status or code) .. " " .. url), "http"
 end
 
 --- True for an error message from Http.get when the server wasn't reached
@@ -76,16 +147,42 @@ end
 --- Downloads url to path, streaming (books can be large). Returns true, or
 -- nil and an error message; on failure path is removed.
 function Http.download(server, url, path)
-    local ltn12 = require("ltn12")
-    local file, ferr = io.open(path, "wb")
-    if not file then return nil, "Can't write " .. path .. ": " .. tostring(ferr) end
-    local code, _headers, status, block_timeout, total_timeout = request(server, url,
-        { ["Accept-Encoding"] = "identity" }, ltn12.sink.file(file), true) -- the sink closes the file
-    if code == 200 then return true end
+    local file, write_error
+    local function close()
+        if not file then return true end
+        local ok, err = file:close()
+        file = nil
+        return ok, err
+    end
+    -- Opened again (emptied) for each request: a redirect has a page too.
+    local function newSink()
+        close()
+        local err
+        file, err = io.open(path, "wb")
+        if not file then
+            write_error = err
+            return nil, err
+        end
+        return function(chunk)
+            if not chunk then return 1 end -- closed below, whether or not it all came
+            local ok, werr = file:write(chunk)
+            if ok then return 1 end
+            write_error = werr
+            return nil, werr
+        end
+    end
+    local code, _headers, status, info = request(server, url, { ["Accept-Encoding"] = "identity" }, newSink, true)
+    local closed, cerr = close()
+    if not closed then write_error = write_error or cerr end
+    if code == 200 and not write_error then return true end
     os.remove(path)
-    if refused(code) then return nil, refused(code) end
+    if write_error then return nil, "Can't write " .. path .. ": " .. tostring(write_error) end
+    if info.refused then return nil, info.refused end
+    local login = refused(code, info.moved_to)
+    if login then return nil, login end
     local socketutil = require("socketutil")
-    local described = socketutil.describe_error and socketutil.describe_error(code, block_timeout, total_timeout)
+    local described = socketutil.describe_error
+        and socketutil.describe_error(code, info.block_timeout, info.total_timeout)
     return nil, described or ("Download failed: " .. tostring(status or code))
 end
 

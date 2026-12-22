@@ -57,12 +57,37 @@ local function imageSize(data)
     return w, h
 end
 
+-- An id that can be a file name as it is: a UUID, usually. Another catalog's
+-- ids can be anything (a URL, "../x").
+local function safeId(id)
+    return type(id) == "string" and id:match("^[%w%-]+$") ~= nil
+end
+
 --- Cover file name for a book, relative to the covers folder: in a
--- subfolder named after the first two characters of its id.
+-- subfolder named after the first two characters of its id. An id that
+-- isn't safe as a file name is replaced by "_" and its MD5 (no safe id
+-- starts with "_"), in the subfolder named after the MD5.
 function Covers.fileFor(id, ext)
-    local bucket = tostring(id):sub(1, 2):lower()
+    if not safeId(id) then
+        local hash = require("ffi/sha2").md5(tostring(id))
+        return hash:sub(1, 2) .. "/_" .. hash .. "." .. ext
+    end
+    local bucket = id:sub(1, 2):lower()
     if not bucket:match("^%w%w$") then bucket = "_" end
     return bucket .. "/" .. id .. "." .. ext
+end
+
+-- Writes data to path whole or not at all: to a file of this process's own
+-- first (two jobs can be downloading the same cover), then renamed.
+local function saveFile(path, data)
+    require("ffi/posix_h")
+    local tmp = string.format("%s.%d.part", path, require("ffi").C.getpid())
+    local f = io.open(tmp, "wb")
+    local written = f and f:write(data)
+    if f then written = f:close() and written end
+    if written and os.rename(tmp, path) then return true end
+    os.remove(tmp)
+    return false
 end
 
 -- Full-size covers for the sleep screen --------------------------------------------
@@ -73,10 +98,6 @@ end
 Covers.SLEEP_DIR = "sleep"
 
 local SLEEP_EXTS = { "jpg", "png", "webp", "gif" }
-
-local function safeId(id)
-    return type(id) == "string" and id:match("^[%w%-]+$") ~= nil
-end
 
 --- The book's full-size cover in dir (the covers folder), or nil.
 function Covers.sleepCoverPath(dir, id)
@@ -105,12 +126,7 @@ function Covers.downloadSleepCover(fetch, root, dir, book, opts)
     local sleep_dir = dir .. "/" .. Covers.SLEEP_DIR
     lfs.mkdir(sleep_dir) -- fails harmlessly if it exists
     local path = sleep_dir .. "/" .. book.id .. "." .. ext
-    local tmp = path .. ".part"
-    local f = io.open(tmp, "wb")
-    local written = f and f:write(data)
-    if f then f:close() end
-    if not (written and os.rename(tmp, path)) then
-        os.remove(tmp)
+    if not saveFile(path, data) then
         return { network_error = "couldn't save the cover" }
     end
     -- Only the newest is kept.
@@ -155,22 +171,22 @@ function Covers.download(fetch, root, store, dir, books, opts)
             t0 = clock()
             local file = Covers.fileFor(book.id, ext)
             lfs.mkdir(dir .. "/" .. file:match("^[^/]+")) -- fails harmlessly if it exists
-            local tmp = dir .. "/" .. file .. ".part"
-            local f = io.open(tmp, "wb")
-            local written = f and f:write(data)
-            if f then f:close() end
-            local renamed = written and os.rename(tmp, dir .. "/" .. file)
-            if renamed then
-                headers = type(headers) == "table" and headers or {}
-                store:setCover(book.id, file, w, h,
-                    { etag = headers["etag"], modified = headers["last-modified"], checked = now() })
-            end
+            local saved
+            -- The file and its record together, under the database's write
+            -- lock: Covers.cleanup, in another process, sees both or neither.
+            store:exclusive(function()
+                saved = saveFile(dir .. "/" .. file, data)
+                if saved then
+                    headers = type(headers) == "table" and headers or {}
+                    store:setCover(book.id, file, w, h,
+                        { etag = headers["etag"], modified = headers["last-modified"], checked = now() })
+                end
+            end)
             spent.saving = spent.saving + (clock() - t0)
-            if renamed then
+            if saved then
                 result.fetched = result.fetched + 1
                 result.results[book.id] = { file = file, w = w, h = h }
             else
-                os.remove(tmp)
                 w = nil
             end
         end
@@ -274,31 +290,54 @@ function Covers.prefetch(fetch, root, store, dir, opts)
     return result
 end
 
---- Removes cover files no book uses (books gone from the catalog). Returns
--- how many were removed.
-function Covers.cleanup(store, dir)
-    local used = store:coverFiles()
-    local removed = 0
+-- The names in a folder, read before anything in it is removed; nil if it
+-- can't be read.
+local function namesIn(dir)
     local ok, iter, d = pcall(lfs.dir, dir)
-    if not ok then return 0 end
+    if not ok then return nil end
     local names = {}
     for name in iter, d do
-        if name ~= "." and name ~= ".." then table.insert(names, name) end
+        if name ~= "." and name ~= ".." then names[#names + 1] = name end
     end
-    for _i, name in ipairs(names) do
-        local path = dir .. "/" .. name
+    return names
+end
+
+local CLEANUP_BATCH = 100 -- files removed at a time, letting others write in between
+
+--- Removes cover files no book uses (books gone from the catalog), and
+-- what's left of downloads that died (.part files). Returns how many were
+-- removed. A cover download may be running in another process: files are
+-- removed under the database's write lock, checked again there. Covers are
+-- written and recorded under it too (Covers.download), so a .part file
+-- still there then is nobody's.
+function Covers.cleanup(store, dir)
+    local files = {}
+    for _i, name in ipairs(namesIn(dir) or {}) do
         if name == Covers.SLEEP_DIR then -- luacheck: ignore 542
             -- Not a book's list cover (see downloadSleepCover): kept.
-        elseif lfs.attributes(path, "mode") == "directory" then
-            for sub in lfs.dir(path) do
-                if sub ~= "." and sub ~= ".." and not used[name .. "/" .. sub] then
-                    os.remove(path .. "/" .. sub)
-                    removed = removed + 1
-                end
+        elseif lfs.attributes(dir .. "/" .. name, "mode") == "directory" then
+            for _j, sub in ipairs(namesIn(dir .. "/" .. name) or {}) do files[#files + 1] = name .. "/" .. sub end
+        else
+            files[#files + 1] = name
+        end
+    end
+    local used = store:coverFiles()
+    local unused = {}
+    for _i, file in ipairs(files) do
+        if not used[file] then unused[#unused + 1] = file end
+    end
+    local removed = 0
+    for first = 1, #unused, CLEANUP_BATCH do
+        local ok, err = pcall(store.exclusive, store, function()
+            local used_now = store:coverFiles()
+            for i = first, math.min(first + CLEANUP_BATCH - 1, #unused) do
+                if not used_now[unused[i]] and os.remove(dir .. "/" .. unused[i]) then removed = removed + 1 end
             end
-        elseif not used[name] then
-            os.remove(path)
-            removed = removed + 1
+        end)
+        if not ok then
+            -- The next sync cleans up: not a reason for this one to fail.
+            logger.warn("Athenaeum: cleaning up covers:", err)
+            break
         end
     end
     return removed

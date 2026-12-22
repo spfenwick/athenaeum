@@ -211,8 +211,10 @@ function Library.quickstartSteps()
 end
 
 --- Whether Athenæum needs setting up: no catalog chosen, and the wizard
--- neither finished nor declined on this device.
+-- neither finished nor declined on this device. Never while the library is
+-- off (no ZenOS): there's nothing to set up.
 function Library.quickstartNeeded()
+    if Library.isOff() then return false end
     return Library.settings().server == nil and not Library.settings().quickstart_done
 end
 
@@ -223,9 +225,15 @@ end
 
 --- Runs the wizard. opts.from_menu: Athenæum's steps only, without the
 -- welcome screen. Otherwise Athenæum's steps if needed, and Concordance's
--- if it's installed and needs them.
+-- if it's installed and needs them. While the library is off, only
+-- Concordance's (it leaves its wizard to Athenæum whenever that's
+-- installed), and the welcome screen says why Athenæum's are left out.
 function Library.runQuickstart(opts)
     opts = opts or {}
+    if opts.from_menu and Library.isOff() then
+        QuickstartCore.notify(Library.offReason())
+        return false
+    end
     local C = not opts.from_menu and concordanceSteps() or nil
     local with_a = opts.from_menu or Library.quickstartNeeded()
     local with_c = C and C.needed() or false
@@ -244,6 +252,7 @@ function Library.runQuickstart(opts)
     local W = QuickstartCore.new{
         title = title,
         intro = _("This sets up:") .. "\n" .. table.concat(lines, "\n")
+            .. (Library.isOff() and ("\n\n" .. Library.offReason()) or "")
             .. "\n\n" .. _("Nothing is saved until you tap Finish. Set up again later from each plugin's menu."),
         steps = steps,
         onDontAsk = function()

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Athenæum's quick tests: syntax, lint (luacheck, when installed), the
-# updater, the settings files.
+# updater, the setup wizard's moves, the settings files.
 # The rest need a KOReader emulator build: tests/athenaeum/run_tests.sh
 set -eu
 
@@ -26,6 +26,7 @@ else
     echo "luacheck isn't installed: lint skipped (CI runs it)." >&2
 fi
 "$lua_bin" tests/test_updatecore.lua
+"$lua_bin" tests/test_quickstartcore.lua
 # The setup wizard's core is the same file in Athenæum and Concordance:
 # compared when the other repository is checked out beside this one.
 if [ -f "../concordance/concordance.koplugin/concordance/quickstartcore.lua" ]; then

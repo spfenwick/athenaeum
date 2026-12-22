@@ -202,6 +202,7 @@ end
 --- The Status row's text: when the catalog was last synced, or what's
 -- wrong. Reads the catalog database (a quick lookup).
 function Library.statusSummary()
+    if Library.isOff() then return _("Status: turned off") end
     local server = Library.server()
     if not server then
         if Library.settings().server then return _("Status: catalog not found") end
@@ -221,7 +222,7 @@ end
 function Library.showStatus()
     local TextViewer = require("ui/widget/textviewer")
     local viewer
-    local has_server = Library.server() ~= nil
+    local can_sync = Library.server() ~= nil and not Library.isOff()
     local function run(mode)
         return Guard.task("jobs", function()
             UIManager:close(viewer)
@@ -233,8 +234,8 @@ function Library.showStatus()
         text = Library.statusText(),
         justified = false,
         buttons_table = {{
-            { text = _("Sync now"), enabled = has_server, callback = run("quick") },
-            { text = _("Full sync"), enabled = has_server, callback = run("full") },
+            { text = _("Sync now"), enabled = can_sync, callback = run("quick") },
+            { text = _("Full sync"), enabled = can_sync, callback = run("full") },
             { text = _("Close"), callback = function() UIManager:close(viewer) end },
         }},
     }
@@ -420,6 +421,30 @@ function Library.menuEntry(plugin)
 end
 
 local asked_moved -- once per KOReader session
+local MOVE_RETRY, MOVE_RETRIES = 2, 60 -- s, times: while a job has the catalog open
+
+--- Uses s for the chosen catalog that moved (askMovedServer). A sync or
+-- cover download still running is waited for: moving the catalog's files
+-- then is refused, and everything would be downloaded again.
+function Library.useMovedServer(chosen, s, tries)
+    tries = tries or 0
+    -- Another catalog was chosen while waiting.
+    if tries > 0 and not Library.isChosen(chosen, Library.settings().server) then return end
+    if Library.catalogBusy() and tries < MOVE_RETRIES then
+        if tries == 0 then Library.notify(_("Athenæum: waiting for a sync or download to finish…")) end
+        UIManager:scheduleIn(MOVE_RETRY, function() Library.useMovedServer(chosen, s, tries + 1) end)
+        return
+    end
+    Guard.call("jobs", function()
+        local ok, why = Library.moveCatalog(chosen, s)
+        if not ok then
+            logger.warn("Athenaeum: kept a new catalog database for the moved catalog:", why)
+        end
+        Library.save("server", Library.serverChoice(s))
+        Library.loadShowingProgress()
+        Library.sync("full")
+    end)
+end
 
 --- The chosen catalog isn't among the OPDS catalogs, but one there has its
 -- title (Library.movedServer): asks whether to use it. Yes moves the
@@ -438,15 +463,7 @@ function Library.askMovedServer()
         text = T(_("No OPDS catalog has the address %1.\n\nUse %2 (%3)?"),
             chosen.url or "?", s.title or s.url, s.url),
         ok_text = _("Use it"),
-        ok_callback = Guard.task("jobs", function()
-            local ok, why = Library.moveCatalog(chosen, s)
-            if not ok then
-                logger.warn("Athenaeum: kept a new catalog database for the moved catalog:", why)
-            end
-            Library.save("server", Library.serverChoice(s))
-            Library.loadShowingProgress()
-            Library.sync("full")
-        end),
+        ok_callback = function() Library.useMovedServer(chosen, s) end,
     })
 end
 
