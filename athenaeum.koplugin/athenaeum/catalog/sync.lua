@@ -59,11 +59,13 @@ end
 function Sync.resolve(base, href)
     if not href then return nil end
     if href:match("^%a[%w+.-]*://") then return href end
-    local origin = base:match("^(%a[%w+.-]*://[^/]+)")
-    if href:sub(1, 1) == "/" then return origin .. href end
-    local path = base:sub(#origin + 1):gsub("[?#].*$", "")
-    local dir = path:match("^(.*/)") or "/"
-    return origin .. dir .. href
+    local page = base:gsub("[?#].*$", "")
+    if page:match("^%a[%w+.-]*://[^/]+$") then page = page .. "/" end
+    -- Only the path: url.absolute() would also tidy "//" and ".." in a query.
+    local path, rest = href:match("^([^?#]*)(.*)$")
+    if path ~= "" then return require("socket.url").absolute(page, path) .. rest end
+    if rest:sub(1, 1) == "?" then return page .. rest end
+    return base -- "" or "#part": the same page
 end
 
 function Sync:get(url)

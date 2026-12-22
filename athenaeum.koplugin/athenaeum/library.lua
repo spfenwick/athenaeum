@@ -279,6 +279,11 @@ local function openStore(server)
     return Store.open(Library.dbPath(server), Device:canUseWAL())
 end
 
+-- Runs fn(store) with a catalog's database, closed even when fn fails.
+local function withStore(server, fn)
+    return Store.with(Library.dbPath(server), Device:canUseWAL(), fn)
+end
+
 -- Loading into the file browser --------------------------------------------------
 
 -- ZenOS redraws the folder only when cloud books shown in it changed
@@ -445,12 +450,13 @@ function Library.load()
     Covers.configure{ server = server, db_path = Library.dbPath(server), dir = covers_dir,
         wal = Device:canUseWAL() }
     local t0 = Timing.start()
-    local store = openStore(server)
-    local books, counts = store:listing()
+    local books, counts, files, unnamed
+    withStore(server, function(store)
+        books, counts = store:listing()
+        files = resolveFiles(store:localFiles(), folder)
+        unnamed = store:unnamedFormats()
+    end)
     Virtual.covers_dir = covers_dir -- covers are covers_dir/cover_file (Virtual.coverPath)
-    local files = resolveFiles(store:localFiles(), folder)
-    local unnamed = store:unnamedFormats()
-    store:close()
     Timing.record("catalog: read database", Timing.since(t0), #books .. " books")
     t0 = Timing.start()
     local matched, unmatched, by_title, copies, file_names = Matcher.match(folder, files, books)
@@ -501,9 +507,7 @@ function Library.nameBooks(server, books, matched, file_names, unnamed)
         suffix = function(book) return Downloads.defaultSuffix(unnamed[book.id]) end,
     })
     if #changes > 0 then
-        local store = openStore(server)
-        local ok, err = pcall(store.setFileNames, store, changes)
-        store:close()
+        local ok, err = pcall(withStore, server, function(store) store:setFileNames(changes) end)
         if not ok then logger.warn("Athenaeum: storing file names:", err) end
         logger.info("Athenaeum: named", #changes, "books")
     end
@@ -658,7 +662,7 @@ function Library.pathForUuids(uuids)
 end
 
 -- For the other files.
-Library.openStore, Library.showCatalog = openStore, showCatalog
+Library.openStore, Library.withStore, Library.showCatalog = openStore, withStore, showCatalog
 Library.catalogIdForFile, Library.loadKey = catalogIdForFile, loadKey
 
 function Library.installHistory()
@@ -723,10 +727,7 @@ end
 function Library.bookDetails(id)
     local server = Library.server()
     if not server then return nil end
-    local store = openStore(server)
-    local book = store:getBook(id)
-    store:close()
-    return book
+    return withStore(server, function(store) return store:getBook(id) end)
 end
 
 --- A notification (shown even with KOReader's notifications off).
@@ -805,15 +806,15 @@ function Library.downloaded(book, result, opts)
     -- next checked, so its cloud entry goes away at once.
     local server = Library.server()
     if server and attr then
-        local store = openStore(server)
-        store:setLocalFile(result.path, {
-            mtime = attr.modification, size = attr.size, uuids = { book.id:lower() },
-            title = book.title, authors = book.authors, md5 = Matcher.partialMD5(result.path),
-        })
-        -- The file has the server's current cover; the cover kept for the
-        -- cloud entry (shown again if the book is deleted) may be older.
-        store:markCoversStale({ book.id })
-        store:close()
+        withStore(server, function(store)
+            store:setLocalFile(result.path, {
+                mtime = attr.modification, size = attr.size, uuids = { book.id:lower() },
+                title = book.title, authors = book.authors, md5 = Matcher.partialMD5(result.path),
+            })
+            -- The file has the server's current cover; the cover kept for the
+            -- cloud entry (shown again if the book is deleted) may be older.
+            store:markCoversStale({ book.id })
+        end)
     end
     local entry = Virtual.by_id[book.id]
     local cloud_path = entry and entry.path

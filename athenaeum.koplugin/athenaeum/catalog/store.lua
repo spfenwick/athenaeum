@@ -87,10 +87,24 @@ local function split(s)
     return out
 end
 
---- Opens (and creates or upgrades) the database at path.
--- wal: use WAL journaling (KOReader's Device:canUseWAL()).
-function Store.open(path, wal)
-    local conn = SQ3.open(path)
+-- Runs fn(stmt) with a prepared statement, closed even when fn fails: one
+-- left open keeps later transactions from being committed until it's
+-- collected (conn:exec and conn:rowexec leave theirs open then). Returns
+-- fn's first result.
+local function withStatement(conn, sql, fn)
+    local stmt = conn:prepare(sql)
+    local ok, res = pcall(fn, stmt)
+    stmt:close()
+    if not ok then error(res, 0) end
+    return res
+end
+
+local function execClosed(conn, sql)
+    withStatement(conn, sql, function(stmt) stmt:step() end)
+end
+
+-- Creates or upgrades the database's tables.
+local function prepareDatabase(conn, wal)
     conn:set_busy_timeout(5000)
     conn:exec(wal and "PRAGMA journal_mode=WAL;" or "PRAGMA journal_mode=TRUNCATE;")
     local version = tonumber(conn:rowexec("PRAGMA user_version;")) or 0
@@ -111,7 +125,28 @@ function Store.open(path, wal)
         conn:exec(SCHEMA)
         conn:exec("PRAGMA user_version=" .. SCHEMA_VERSION .. ";")
     end
+end
+
+--- Opens (and creates or upgrades) the database at path.
+-- wal: use WAL journaling (KOReader's Device:canUseWAL()).
+function Store.open(path, wal)
+    local conn = SQ3.open(path)
+    local ok, err = pcall(prepareDatabase, conn, wal)
+    if not ok then
+        conn:close()
+        error(err, 0)
+    end
     return setmetatable({ conn = conn, path = path }, Store)
+end
+
+--- Runs fn(store) with the database at path open, and closes it even when
+-- fn fails. Returns what fn does (up to three values).
+function Store.with(path, wal, fn)
+    local store = Store.open(path, wal)
+    local ok, a, b, c = pcall(fn, store)
+    store:close()
+    if not ok then error(a, 0) end
+    return a, b, c
 end
 
 function Store:close()
@@ -124,24 +159,15 @@ end
 --- Runs one statement with these values bound. Returns its first row, if
 -- any.
 function Store:run(sql, ...)
-    local stmt = self.conn:prepare(sql)
-    local row = stmt:bind(...):step()
-    stmt:close()
-    return row
+    local values = { n = select("#", ...), ... }
+    return withStatement(self.conn, sql, function(stmt)
+        return stmt:bind(unpack(values, 1, values.n)):step()
+    end)
 end
 
-function Store:begin() self.conn:exec("BEGIN;") end
-function Store:commit() self.conn:exec("COMMIT;") end
-function Store:rollback() pcall(self.conn.exec, self.conn, "ROLLBACK;") end
-
--- Runs one statement, closed even when it fails (conn:exec leaves it open
--- then, and later transactions can't be committed until it's collected).
-local function execClosed(conn, sql)
-    local stmt = conn:prepare(sql)
-    local ok, err = pcall(stmt.step, stmt)
-    stmt:close()
-    if not ok then error(err, 0) end
-end
+function Store:begin() execClosed(self.conn, "BEGIN;") end
+function Store:commit() execClosed(self.conn, "COMMIT;") end
+function Store:rollback() pcall(execClosed, self.conn, "ROLLBACK;") end
 
 --- Runs fn holding the database's write lock, so nothing another process
 -- does under it comes in between (waits for the lock up to the busy
@@ -224,25 +250,25 @@ end
 -- weren't in the store before.
 function Store:upsertBooks(books, seen)
     local normalize = require("athenaeum/folder/matcher").normalize
-    local exists = self.conn:prepare("SELECT 1 FROM books WHERE uuid = ?;")
-    local stmt = self.conn:prepare(UPSERT)
     local added = 0
-    for _i, b in ipairs(books) do
-        if b.uuid and b.uuid ~= "" then
-            if not exists:reset():bind(b.uuid):step() then added = added + 1 end
-            exists:clearbind()
-            local size = 0
-            for _j, f in ipairs(b.formats or {}) do size = math.max(size, f.size or 0) end
-            local pages = b.custom and tonumber(b.custom.Pages or b.custom.pages)
-            stmt:reset():bind(b.uuid, b.calibre_id, b.title, join(b.authors), join(b.tags),
-                b.languages and b.languages[1], b.publisher, b.published, b.added, pages,
-                b.summary, formatsText(b.formats), b.cover, size, seen,
-                normalize(b.title), normalize(b.authors and b.authors[1]), b.cover_full):step()
-            stmt:clearbind()
-        end
-    end
-    exists:close()
-    stmt:close()
+    withStatement(self.conn, "SELECT 1 FROM books WHERE uuid = ?;", function(exists)
+        withStatement(self.conn, UPSERT, function(stmt)
+            for _i, b in ipairs(books) do
+                if b.uuid and b.uuid ~= "" then
+                    if not exists:reset():bind(b.uuid):step() then added = added + 1 end
+                    exists:clearbind()
+                    local size = 0
+                    for _j, f in ipairs(b.formats or {}) do size = math.max(size, f.size or 0) end
+                    local pages = b.custom and tonumber(b.custom.Pages or b.custom.pages)
+                    stmt:reset():bind(b.uuid, b.calibre_id, b.title, join(b.authors), join(b.tags),
+                        b.languages and b.languages[1], b.publisher, b.published, b.added, pages,
+                        b.summary, formatsText(b.formats), b.cover, size, seen,
+                        normalize(b.title), normalize(b.authors and b.authors[1]), b.cover_full):step()
+                    stmt:clearbind()
+                end
+            end
+        end)
+    end)
     return added
 end
 
@@ -264,7 +290,7 @@ function Store:clearSeriesNotSeen(seen)
 end
 
 function Store:count()
-    return tonumber(self.conn:rowexec("SELECT COUNT(*) FROM books;")) or 0
+    return tonumber(self:run("SELECT COUNT(*) FROM books;")[1]) or 0
 end
 
 function Store:has(uuid)
@@ -290,27 +316,27 @@ local ListingRow = {
 function Store:listing()
     local out = {}
     local with_cover, downloaded, failed = 0, 0, 0
-    local stmt = self.conn:prepare([[SELECT uuid, title, authors, tags, language,
+    withStatement(self.conn, [[SELECT uuid, title, authors, tags, language,
         CAST(added AS REAL), CAST(size AS REAL), series, series_index, CAST(pages AS REAL),
         cover, cover_file, CAST(cover_w AS REAL), CAST(cover_h AS REAL), CAST(cover_failed AS REAL),
-        match_title, match_author, cover_stale, file_stem, file_ext, cover_full FROM books;]])
-    local row = {}
-    while stmt:step(row) do
-        local book = setmetatable({
-            id = row[1], title = row[2], _authors = row[3] or false, _tags = row[4] or false,
-            language = row[5], added = row[6], size = row[7],
-            series = row[8], series_index = row[9], pages = row[10],
-            cover_href = row[11], cover_file = row[12], cover_w = row[13],
-            cover_h = row[14], cover_failed = row[15],
-            match_title = row[16], match_author = row[17], cover_stale = row[18] ~= nil or nil,
-            file_stem = row[19], file_ext = row[20], cover_full_href = row[21],
-        }, ListingRow)
-        out[#out + 1] = book
-        if row[11] ~= nil then with_cover = with_cover + 1 end
-        if row[12] ~= nil then downloaded = downloaded + 1
-        elseif row[15] ~= nil then failed = failed + 1 end
-    end
-    stmt:close()
+        match_title, match_author, cover_stale, file_stem, file_ext, cover_full FROM books;]], function(stmt)
+        local row = {}
+        while stmt:step(row) do
+            local book = setmetatable({
+                id = row[1], title = row[2], _authors = row[3] or false, _tags = row[4] or false,
+                language = row[5], added = row[6], size = row[7],
+                series = row[8], series_index = row[9], pages = row[10],
+                cover_href = row[11], cover_file = row[12], cover_w = row[13],
+                cover_h = row[14], cover_failed = row[15],
+                match_title = row[16], match_author = row[17], cover_stale = row[18] ~= nil or nil,
+                file_stem = row[19], file_ext = row[20], cover_full_href = row[21],
+            }, ListingRow)
+            out[#out + 1] = book
+            if row[11] ~= nil then with_cover = with_cover + 1 end
+            if row[12] ~= nil then downloaded = downloaded + 1
+            elseif row[15] ~= nil then failed = failed + 1 end
+        end
+    end)
     return out, { with_cover = with_cover, downloaded = downloaded, failed = failed }
 end
 
@@ -327,9 +353,9 @@ end
 -- names.lua: their suffix is that of the format downloaded by default).
 function Store:unnamedFormats()
     local out = {}
-    local stmt = self.conn:prepare("SELECT uuid, formats FROM books WHERE file_stem IS NULL;")
-    for row in stmt:rows() do out[row[1]] = parseFormats(row[2]) end
-    stmt:close()
+    withStatement(self.conn, "SELECT uuid, formats FROM books WHERE file_stem IS NULL;", function(stmt)
+        for row in stmt:rows() do out[row[1]] = parseFormats(row[2]) end
+    end)
     return out
 end
 
@@ -337,17 +363,14 @@ end
 -- one transaction.
 function Store:setFileNames(changes)
     if #changes == 0 then return end
-    local stmt = self.conn:prepare("UPDATE books SET file_stem = ?, file_ext = ? WHERE uuid = ?;")
-    self:begin()
-    local ok, err = pcall(function()
-        for _i, c in ipairs(changes) do
-            stmt:reset():bind(c.stem, c.ext, c.id):step()
-            stmt:clearbind()
-        end
+    self:exclusive(function()
+        withStatement(self.conn, "UPDATE books SET file_stem = ?, file_ext = ? WHERE uuid = ?;", function(stmt)
+            for _i, c in ipairs(changes) do
+                stmt:reset():bind(c.stem, c.ext, c.id):step()
+                stmt:clearbind()
+            end
+        end)
     end)
-    if ok then self:commit() else self:rollback() end
-    stmt:close()
-    if not ok then error(err, 0) end
 end
 
 --- One book with everything, for the details sheet.
@@ -390,23 +413,31 @@ function Store:setCoverFailed(uuid, when)
     self:run("UPDATE books SET cover_failed = ? WHERE uuid = ?;", when, uuid)
 end
 
+--- The ETag and Last-Modified of the cover kept for a book, and its file's
+-- name, to ask the server for it only if it changed; nil without one.
+function Store:coverValidators(uuid)
+    local row = self:run([[SELECT cover_etag, cover_modified, cover_file FROM books
+        WHERE uuid = ? AND cover_file IS NOT NULL;]], uuid)
+    if row then return row[1], row[2], row[3] end
+end
+
 --- Books with a cover on the server but not here (or out of date, see
 -- markCoversStale), newest first. Failed downloads are retried once they're
 -- older than retry_before.
 function Store:missingCovers(limit, retry_before)
     local out = {}
-    local stmt = self.conn:prepare([[SELECT uuid, cover, cover_file, cover_etag, cover_modified FROM books
+    withStatement(self.conn, [[SELECT uuid, cover, cover_file, cover_etag, cover_modified FROM books
         WHERE cover IS NOT NULL AND (cover_file IS NULL OR cover_stale IS NOT NULL)
           AND (cover_failed IS NULL OR cover_failed < ?)
-        ORDER BY added DESC LIMIT ?;]])
-    stmt:bind(retry_before or 0, limit or -1)
-    for row in stmt:rows() do
-        -- A stale cover is asked for conditionally: unchanged ones cost little.
-        local have = row[3] ~= nil
-        table.insert(out, { id = row[1], href = row[2],
-            etag = have and row[4] or nil, modified = have and row[5] or nil })
-    end
-    stmt:close()
+        ORDER BY added DESC LIMIT ?;]], function(stmt)
+        stmt:bind(retry_before or 0, limit or -1)
+        for row in stmt:rows() do
+            -- A stale cover is asked for conditionally: unchanged ones cost little.
+            local have = row[3] ~= nil
+            table.insert(out, { id = row[1], href = row[2],
+                etag = have and row[4] or nil, modified = have and row[5] or nil })
+        end
+    end)
     return out
 end
 
@@ -415,35 +446,31 @@ end
 -- many were marked.
 function Store:markCoversStale(ids)
     if not ids then
-        self.conn:exec("UPDATE books SET cover_stale = 1, cover_failed = NULL WHERE cover_file IS NOT NULL;")
+        execClosed(self.conn, "UPDATE books SET cover_stale = 1, cover_failed = NULL WHERE cover_file IS NOT NULL;")
         return tonumber(self.conn:rowexec("SELECT changes();")) or 0
     end
-    local stmt = self.conn:prepare(
-        "UPDATE books SET cover_stale = 1, cover_failed = NULL WHERE uuid = ? AND cover_file IS NOT NULL;")
     local n = 0
     for _i, id in ipairs(ids) do
-        stmt:reset():bind(id):step()
-        stmt:clearbind()
+        self:run("UPDATE books SET cover_stale = 1, cover_failed = NULL WHERE uuid = ? AND cover_file IS NOT NULL;", id)
         n = n + (tonumber(self.conn:rowexec("SELECT changes();")) or 0)
     end
-    stmt:close()
     return n
 end
 
 function Store:coverCounts()
-    local with_cover, downloaded, failed = self.conn:rowexec([[SELECT
+    local row = self:run([[SELECT
         COUNT(CASE WHEN cover IS NOT NULL THEN 1 END),
         COUNT(cover_file),
         COUNT(CASE WHEN cover_file IS NULL AND cover_failed IS NOT NULL THEN 1 END) FROM books;]])
-    return tonumber(with_cover) or 0, tonumber(downloaded) or 0, tonumber(failed) or 0
+    return tonumber(row[1]) or 0, tonumber(row[2]) or 0, tonumber(row[3]) or 0
 end
 
 --- Cover file names in use.
 function Store:coverFiles()
     local out = {}
-    local stmt = self.conn:prepare("SELECT cover_file FROM books WHERE cover_file IS NOT NULL;")
-    for row in stmt:rows() do out[row[1]] = true end
-    stmt:close()
+    withStatement(self.conn, "SELECT cover_file FROM books WHERE cover_file IS NOT NULL;", function(stmt)
+        for row in stmt:rows() do out[row[1]] = true end
+    end)
     return out
 end
 
@@ -451,14 +478,14 @@ end
 
 function Store:localFiles()
     local out = {}
-    local stmt = self.conn:prepare("SELECT path, mtime, size, uuids, title, authors, md5 FROM local_files;")
-    for row in stmt:rows() do
-        out[row[1]] = {
-            mtime = num(row[2]), size = num(row[3]), uuids = split(row[4]),
-            title = row[5], authors = split(row[6]), md5 = row[7],
-        }
-    end
-    stmt:close()
+    withStatement(self.conn, "SELECT path, mtime, size, uuids, title, authors, md5 FROM local_files;", function(stmt)
+        for row in stmt:rows() do
+            out[row[1]] = {
+                mtime = num(row[2]), size = num(row[3]), uuids = split(row[4]),
+                title = row[5], authors = split(row[6]), md5 = row[7],
+            }
+        end
+    end)
     return out
 end
 

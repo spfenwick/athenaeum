@@ -140,6 +140,38 @@ do
         Library.stats = real_stats
     end
 
+    -- Covers that haven't changed (304): their stale marks are loaded away
+    -- once, after the last batch.
+    do
+        local Subprocess, Covers = require("athenaeum/support/subprocess"), T.Covers
+        local real = { Subprocess.collect, Library.load, Library.sync, Covers.canFetch, Library.notify, Library.last_result }
+        local loads, next_opts, result, starts = 0, nil, nil, true
+        Subprocess.collect = function() return true, result end
+        Library.load = function() loads = loads + 1 end
+        Library.sync = function(_mode, _quiet, opts) next_opts = opts return starts end
+        Covers.canFetch = function() return true end
+        Library.notify = function() end
+        local function batch(covers)
+            result = { mode = "covers", covers = covers }
+            Library.job = { mode = "covers", opts = next_opts or {}, t0 = 0 }
+            loads, next_opts = 0, nil
+            Library.poll()
+            return loads
+        end
+        eq(batch({ fetched = 0, failed = 0, unchanged = 50, more = true }), 0, "all unchanged, more to come: not yet")
+        eq(batch({ fetched = 0, failed = 0, unchanged = 50, more = true }), 0, "nor after the next")
+        eq(batch({ fetched = 0, failed = 0, unchanged = 0, network_error = "lost" }), 1, "network lost: loaded once")
+        eq(batch({ fetched = 0, failed = 0, unchanged = 50, more = true }), 0, "unchanged")
+        eq(batch({ fetched = 1, failed = 0, unchanged = 5, more = true }), 1, "one fetched: loaded")
+        eq(batch({ fetched = 0, failed = 0, unchanged = 0 }), 0, "nothing since: not loaded again")
+        eq(batch({ fetched = 0, failed = 0, unchanged = 3 }), 1, "the last batch: loaded")
+        starts = false
+        eq(batch({ fetched = 0, failed = 0, unchanged = 3, more = true }), 1, "the next batch can't start: loaded")
+        Library.job = nil
+        Subprocess.collect, Library.load, Library.sync, Covers.canFetch, Library.notify, Library.last_result =
+            real[1], real[2], real[3], real[4], real[5], real[6]
+    end
+
     Library.save("quick_sync", "never")
     Library.save("full_sync", "never")
     local store = Store.open(Library.dbPath(server), false)

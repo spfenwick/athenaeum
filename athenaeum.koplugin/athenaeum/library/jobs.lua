@@ -21,7 +21,7 @@ local Timing = require("athenaeum/support/timing")
 local Virtual = require("athenaeum/zenos/virtual")
 local Library = require("athenaeum/library")
 
-local notify, openStore, loadKey = Library.notify, Library.openStore, Library.loadKey
+local notify, withStore, loadKey = Library.notify, Library.withStore, Library.loadKey
 
 -- Automatic quick and full syncs (settings quick_sync, full_sync); a quick
 -- sync that finds the book count changed runs a full sync anyway.
@@ -245,10 +245,10 @@ local function pollJob()
     if not result and is_covers then
         -- The job died (an image that crashes the decoder, or killed):
         -- skip the cover it was on and carry on, unless that keeps happening.
-        local store = Store.open(job.db_path, Device:canUseWAL())
-        local id = Covers.recoverCrash(store)
-        local book = id and store:getBook(id)
-        store:close()
+        local id, book = Store.with(job.db_path, Device:canUseWAL(), function(store)
+            local on = Covers.recoverCrash(store)
+            return on, on and store:getBook(on)
+        end)
         crashes = (job.opts.crashes or 0) + 1
         logger.warn("Athenaeum: cover download stopped unexpectedly, on book", id, book and book.title)
         if id and crashes <= MAX_CRASHES then
@@ -271,17 +271,24 @@ local function pollJob()
         Timing.record("folder check: scan files", result.scan_ms,
             string.format("%d files read", result.scanned or 0))
     end
-    if listingMayHaveChanged(job.mode, result) then Library.load() end
-    if result.sync and result.sync.full_due and not result.error then Library.deferFullSync() end
-    local changed = result.sync and ((result.sync.added or 0) > 0 or (result.sync.deleted or 0) > 0)
     -- Cover downloads go in batches: "Download missing covers" until done,
     -- and after a sync while backfilling (most covers were missing).
     local covers = is_covers and result.covers
+    local more = covers and covers.more and not result.error and Covers.canFetch()
+    -- Covers the server said haven't changed (304) since the last load: only
+    -- their stale marks are out of date here, so they're loaded once, after
+    -- the last batch.
+    local unloaded = covers and (job.opts.unloaded or 0) + (covers.unchanged or 0) or 0
+    if listingMayHaveChanged(job.mode, result) or (unloaded > 0 and not more) then
+        Library.load()
+        unloaded = 0
+    end
+    if result.sync and result.sync.full_due and not result.error then Library.deferFullSync() end
+    local changed = result.sync and ((result.sync.added or 0) > 0 or (result.sync.deleted or 0) > 0)
     if covers then
         covers.fetched_total = (job.opts.fetched or 0) + (covers.fetched or 0)
         covers.unchanged_total = (job.opts.unchanged or 0) + (covers.unchanged or 0)
     end
-    local more = covers and covers.more and not result.error and Covers.canFetch()
     local quiet = job.quiet and not job.opts.manual
     -- An automatic sync that couldn't reach the server (even after the
     -- retry in Http.retrying) says nothing: the next automatic one tries again.
@@ -298,8 +305,9 @@ local function pollJob()
         notify(T(_("Athenæum: all %1 covers downloaded."), Library.stats.covers or 0))
     end
     if more then
-        Library.sync(job.mode, true, { manual = job.opts.manual, retry_before = job.opts.retry_before,
-            fetched = covers.fetched_total, unchanged = covers.unchanged_total, crashes = crashes })
+        local started = Library.sync(job.mode, true, { manual = job.opts.manual, retry_before = job.opts.retry_before,
+            fetched = covers.fetched_total, unchanged = covers.unchanged_total, unloaded = unloaded, crashes = crashes })
+        if not started and unloaded > 0 then Library.load() end
     elseif result.sync and not result.error and Covers.canFetch() and coversWanted(result) then
         -- After a sync, download some missing covers (newest books first).
         Library.sync("prefetch", true)
@@ -321,9 +329,7 @@ function Library.refreshCovers()
             Library.stats and Library.stats.covers or 0),
         ok_text = _("Refresh"),
         ok_callback = function()
-            local store = openStore(server)
-            local n = store:markCoversStale()
-            store:close()
+            local n = withStore(server, function(store) return store:markCoversStale() end)
             logger.info("Athenaeum: refreshing", n, "covers")
             Library.load()
             Library.sync("covers")
@@ -344,9 +350,7 @@ local function syncDue()
     local NetworkMgr = require("ui/network/manager")
     if not NetworkMgr:isConnected() then return nil end
     if quick then return "quick" end
-    local store = openStore(server)
-    local last_full = tonumber(store:getMeta("last_full_sync")) or 0
-    store:close()
+    local last_full = withStore(server, function(store) return tonumber(store:getMeta("last_full_sync")) end) or 0
     if os.time() - last_full > full then return "full" end
     return nil
 end

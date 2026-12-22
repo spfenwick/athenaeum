@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, and findings 8, 11 and 14 after it; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, findings 6, 9, 12 and 18 in 0.90.6, and findings 7, 8, 10, 11, 14 and 15 in 0.90.7; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -15,17 +15,17 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 9 | Download queue | Valid | **Fixed** in 0.90.6 |
 | 6 | Write lock held during HTTP | Valid | **Fixed** in 0.90.6 |
 | 12 | Summary truncation, format labels | Partly valid | **Fixed** in 0.90.6 |
-| 14 | One bug turns everything off | Valid (design choice) | **Fixed** after 0.90.6 |
-| 8 | `sleep` missing from Guard's lists | Half valid (status text only) | **Fixed** after 0.90.6 |
-| 11 | Symlinked library folder | Valid, wider than described | **Fixed** after 0.90.6 |
-| 10 | Handles and close errors | Mostly fixed in 0.90.4 | Close statements and stores on error |
+| 14 | One bug turns everything off | Valid (design choice) | **Fixed** in 0.90.7 |
+| 8 | `sleep` missing from Guard's lists | Half valid (status text only) | **Fixed** in 0.90.7 |
+| 11 | Symlinked library folder | Valid, wider than described | **Fixed** in 0.90.7 |
+| 10 | Handles and close errors | Mostly fixed in 0.90.4 | **Fixed** in 0.90.7 |
 | 13 | Performance | Mixed | Raw text, batched scan writes, `directory = ?` |
-| 7 | Stale flags after 304 | Partly valid | Count `unchanged`; send the validators |
-| 15 | `Sync.resolve` | Valid, low | `socket.url.absolute` |
+| 7 | Stale flags after 304 | Partly valid | **Fixed** in 0.90.7 |
+| 15 | `Sync.resolve` | Valid, low | **Fixed** in 0.90.7 |
 | 16 | Minor edge cases | Mixed, see each | See each |
 | – | Tests, CI, documentation | Valid | Fix the guide first |
 
-Suggested order: 10, 13, 7 and 15, then the minor cases in 16. The documentation fixes can go in at any time.
+Suggested order: 13, then the minor cases in 16. The documentation fixes can go in at any time.
 
 ## Overall Assessment
 
@@ -92,6 +92,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Not the per-page commit suggested, which could leave a series half updated. Collect all of a series' pages first, then write them in one short transaction. Use `Store:exclusive` (added in 0.90.4) for this and for the other two, which gives them the rollback as well. Test: a second connection writes during every request of a full sync.
 
 ### 7. Stale cover flags remain stuck in memory after `304 Not Modified`
+- **Status:** Fixed in 0.90.7, as planned. The saved `etag` and `modified` are also only used for a book already shown with its cover: "not changed" would leave one whose cover the listing doesn't know of without it.
 - **File:** `athenaeum.koplugin/athenaeum/library/jobs.lua` (L206–L216)
 - **Issue:** `listingMayHaveChanged` checks `(r.covers.fetched or 0) > 0 or (r.covers.failed or 0) > 0`, omitting `(r.covers.unchanged or 0) > 0`. After **Refresh all covers** marks covers stale in memory (`b.cover_stale = true`), a batch where all covers return `304` clears `cover_stale` in SQLite but skips `Library.load()`. Scrolling then triggers on-demand `Covers.request()`, which re-downloads them unconditionally because `covers.lua` (L330) omits `etag`/`modified`.
 - **Fix:** Add `or (r.covers.unchanged or 0) > 0` to `listingMayHaveChanged`.
@@ -99,7 +100,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Low priority. Count `unchanged` too, but only reload after the last batch (tracking `unchanged_total` across batches so a series of 304 batches interrupted by network loss still reloads once when `not more`), as reloading a large catalog after every batch of 304s would cost more than it saves. Pass `etag` and `modified` in on-demand requests — look them up from `store` inside the `Covers.download` subprocess rather than selecting `cover_etag`/`cover_modified` into UI memory for every row in `Store:listing()`. Test both. Only look them up for books that still have their cover file: a 304 for one without would leave it with no cover.
 
 ### 8. `Guard` omits `"sleep"` from `"library"` cascade and `Guard.statusText()`
-- **Status:** Fixed after 0.90.6, as planned (`Guard.FEATURES`).
+- **Status:** Fixed in 0.90.7, as planned (`Guard.FEATURES`).
 - **File:** `athenaeum.koplugin/athenaeum/support/guard.lua` (L70–L76, L314–L327)
 - **Issue:** `"sleep"` is checked in `Guard.check()` and hooked in `zenos/sleep_cover.lua`, but missing from both the `"library"` failure cascade and `Guard.statusText()`. If `"sleep"` fails or is unavailable, Status reports *"Problems since KOReader started: none"*.
 - **Fix:** Add `"sleep"` to both lists (ideally derived from a single feature-list constant).
@@ -115,6 +116,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** On a failed start, call `on_done` through `pcall` and go on to the next request, in a loop rather than by recursion. Check `isQueued` again inside `go()` before `notify("Downloading …")` so a duplicate queued callback exits silently without a second toast. Tests: a failed start with several books queued, one whose `on_done` raises an error, and two taps while offline.
 
 ### 10. File handle / flush error handling in `Http.download`, `Covers`, and SQLite
+- **Status:** Fixed in 0.90.7, as planned: every statement in `store.lua` that can be refused is closed on error, and `Store.with` and `Library.withStore` always close the database.
 - **Files:** `athenaeum.koplugin/athenaeum/catalog/http.lua` (L78–L90), `athenaeum.koplugin/athenaeum/catalog/covers.lua` (L109–L115, L159–L162), `athenaeum.koplugin/athenaeum/catalog/store.lua` (L126–L207)
 - **Issues:**
   - In `Http.download`, `ltn12.sink.file(file)` does not close `file` if `http.request` fails before reading headers, leaving `file` open when `os.remove(path)` runs.
@@ -125,7 +127,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Have `Store:run` and the longer prepared statements close on error, and add a `withStore(server, fn)` helper in `library.lua` that always closes the store. Test: a refused write followed by a successful transaction on the same connection.
 
 ### 11. `deleteSelectedFiles` hook doesn't normalize symlinked library paths
-- **Status:** Fixed after 0.90.6. Checked in the emulator with ZenOS first: with the folder set as a symlink, no cloud book was listed at all. `Library.folder()` now gives the real path, and both delete hooks accept either path. The setting itself isn't changed. Paths saved earlier through the symlink are carried over at each load: the reading history's cloud entries, and the files' saved details until the next scan replaces them. Metadata edited in ZenOS for a cloud book under the old path isn't carried over.
+- **Status:** Fixed in 0.90.7. Checked in the emulator with ZenOS first: with the folder set as a symlink, no cloud book was listed at all. `Library.folder()` now gives the real path, and both delete hooks accept either path. The setting itself isn't changed. Paths saved earlier through the symlink are carried over at each load: the reading history's cloud entries, and the files' saved details until the next scan replaces them. Metadata edited in ZenOS for a cloud book under the old path isn't carried over.
 - **File:** `athenaeum.koplugin/athenaeum/library.lua` (L582–L618)
 - **Issue:** `FileManager:deleteFile` normalizes paths via `libraryPath(file)` to handle symlinks/`realpath`, while `FileManager:deleteSelectedFiles` (L599) checks `inLibrary(path)` directly.
 - **Fix:** Normalize selected paths through `libraryPath(path)`.
@@ -166,13 +168,14 @@ Baseline checks (`scripts/test.sh`):
 ## Low Priority & Polish
 
 ### 14. Broad failure blast radius in `zenos_source.lua`
-- **Status:** Fixed after 0.90.6, as planned. An error in the details sheet is also shown in Status. The statuses' feature is called `status`.
+- **Status:** Fixed in 0.90.7, as planned. An error in the details sheet is also shown in Status. The statuses' feature is called `status`.
 - **File:** `athenaeum.koplugin/athenaeum/zenos/zenos_source.lua` (L185–L196)
 - **Issue:** `open`, `showContextMenu`, and `status` are wrapped in `protect("library", ...)`, so a bug in the details sheet UI or Concordance status lookup turns off the entire plugin instead of just `"open"` or `"zenos"`.
 - **Assessment: valid, as a trade-off in the design.** Reproduced: one error in the details sheet turned off the library and the ten features that depend on it, so every cloud book disappears until KOReader restarts. Nothing in the git history says this was deliberate. Simply moving `open` to its own feature isn't enough: once off, ZenOS would try to open a file that doesn't exist.
 - **Plan:** Catch errors from the details sheet inside `open` and `showContextMenu`: log them, show a message, and still return true so ZenOS doesn't try the missing file. Give `status` a feature of its own rather than `"zenos"`, which would take the Authors and Series tabs with it. Tests: an error in each leaves the cloud books listed.
 
 ### 15. `Sync.resolve` edge cases
+- **Status:** Fixed in 0.90.7, with `socket.url.absolute` for a link's path only: it also tidies `//` and `..` in a query. Links that are already full URLs are left as they are. An address that isn't `http` or `https` gives a message saying so.
 - **File:** `athenaeum.koplugin/athenaeum/catalog/sync.lua` (L59–L67)
 - **Issue:** Query-only relative links (`?offset=20`) drop the base path segment, protocol-relative URLs (`//host/x`) are mangled, and a `base` without `scheme://host` crashes on `#origin`. Prefer `socket.url.absolute` (already used in `updatecore.lua`).
 - **Assessment: valid, low priority.** All three reproduced, and `../` isn't resolved either. Calibre-Web uses links that start with `/`, which work, so this only affects other OPDS servers. An address without a scheme fails with a Lua error instead of a message.

@@ -87,7 +87,12 @@ local function request(server, url, extra_headers, new_sink, file)
     for k, v in pairs(extra_headers) do headers[k] = v end
     local info = {}
     url = catalogUrl(server, url)
-    local _scheme, first = origin(url)
+    local scheme, first = origin(url)
+    if not PORTS[scheme] then
+        info.refused = "Not a web address: " .. url .. "\nThe catalog's address in KOReader's OPDS catalog"
+            .. " must start with http:// or https://."
+        return nil, nil, nil, info
+    end
     local _scheme2, own = origin(server.url or "")
     local auth = Http.auth(server)
     if first == own then
@@ -157,11 +162,12 @@ function Http.get(server, url, extra_headers)
     end)
     if code == 200 then return table.concat(chunks), nil, nil, resp_headers or {} end
     if code == 304 then return nil, "not modified", "not_modified" end
+    if info.refused then return nil, info.refused, "http" end
     -- Without an HTTP status, the server wasn't reached (no network, timeout).
     if type(code) ~= "number" then
         return nil, "Network error: " .. tostring(code or status), "network"
     end
-    return nil, info.refused or refused(code, info.moved_to) or ("Request failed: " .. tostring(status or code) .. " " .. url), "http"
+    return nil, refused(code, info.moved_to) or ("Request failed: " .. tostring(status or code) .. " " .. url), "http"
 end
 
 --- True for an error message from Http.get when the server wasn't reached

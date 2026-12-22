@@ -233,6 +233,20 @@ function Covers.download(fetch, root, store, dir, books, opts)
     return result
 end
 
+--- Gives books (for Covers.download) the etag and modified of the covers
+-- kept here, so those are fetched only if they changed. Only for books shown
+-- with theirs (shown), and whose file is there: "not changed" would leave
+-- another with no cover.
+function Covers.addValidators(store, dir, books)
+    for _i, book in ipairs(books) do
+        local etag, modified, file
+        if book.shown then etag, modified, file = store:coverValidators(book.id) end
+        if file and (lfs.attributes(dir .. "/" .. file, "size") or 0) > 0 then
+            book.etag, book.modified = etag, modified
+        end
+    end
+end
+
 --- Downloads missing covers, newest books first. opts as above, plus
 -- limit (a batch: result.more then says whether to start another) and
 -- retry_before (also retry covers that failed before this time; by default
@@ -366,15 +380,18 @@ local function start(books)
     local cfg = Covers.config
     if not cfg or #books == 0 then return false end
     local list = {}
-    for _i, b in ipairs(books) do table.insert(list, { id = b.id, href = b.cover_href }) end
+    for _i, b in ipairs(books) do
+        table.insert(list, { id = b.id, href = b.cover_href, shown = b.cover_file ~= nil })
+    end
     local pid, fd = require("athenaeum/support/subprocess").start(function()
         local Store = require("athenaeum/catalog/store")
         local Http = require("athenaeum/catalog/http")
         local result
         local ok, err = pcall(function()
-            local store = Store.open(cfg.db_path, cfg.wal)
-            result = Covers.download(Http.fetcher(cfg.server), cfg.server.url, store, cfg.dir, list)
-            store:close()
+            Store.with(cfg.db_path, cfg.wal, function(store)
+                Covers.addValidators(store, cfg.dir, list)
+                result = Covers.download(Http.fetcher(cfg.server), cfg.server.url, store, cfg.dir, list)
+            end)
         end)
         if not ok then result = { error = tostring(err), results = {} } end
         return result

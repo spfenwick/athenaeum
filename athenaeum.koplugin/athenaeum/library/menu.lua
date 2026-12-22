@@ -13,7 +13,7 @@ local Guard = require("athenaeum/support/guard")
 local Timing = require("athenaeum/support/timing")
 local Library = require("athenaeum/library")
 
-local openStore, showCatalog, jobName = Library.openStore, Library.showCatalog, Library.jobName
+local withStore, showCatalog, jobName = Library.withStore, Library.showCatalog, Library.jobName
 
 local FULL_SYNC_MODES = { "daily", "weekly", "never" }
 
@@ -151,9 +151,9 @@ function Library.statusText()
 
     local overview = {}
     if server then
-        local store = openStore(server)
-        local last, last_full = store:getMeta("last_quick_sync"), store:getMeta("last_full_sync")
-        store:close()
+        local last, last_full = withStore(server, function(store)
+            return store:getMeta("last_quick_sync"), store:getMeta("last_full_sync")
+        end)
         table.insert(overview, T(_("Quick sync: last %1 (automatic %2)"), ago(last),
             Library.quickSyncOn() and _("on") or _("off")))
         table.insert(overview, T(_("Full sync: last %1 (%2)"), ago(last_full), fullSyncText(Library.fullSyncMode())))
@@ -211,9 +211,7 @@ function Library.statusSummary()
     if Library.job then return _("Status: syncing…") end
     local r = Library.last_result
     if r and r.error then return _("Status: sync failed") end
-    local store = openStore(server)
-    local last = store:getMeta("last_sync")
-    store:close()
+    local last = withStore(server, function(store) return store:getMeta("last_sync") end)
     if not last then return _("Status: not synced yet") end
     return T(_("Status: synced %1"), ago(last))
 end

@@ -132,6 +132,20 @@ do
     eq(Sync.resolve("https://h.test/a/b?x=1", "c"), "https://h.test/a/c", "relative to file")
     eq(Sync.resolve("https://h.test/a", "https://o.test/x"), "https://o.test/x", "full URL")
     eq(Sync.resolve("https://h.test", "x"), "https://h.test/x", "origin without slash")
+    local page = "https://h.test:8443/opds/books?offset=10&q=a/b"
+    for href, want in pairs({
+        ["?offset=20"] = "https://h.test:8443/opds/books?offset=20",
+        ["//cdn.test/x"] = "https://cdn.test/x",
+        ["../y"] = "https://h.test:8443/y",
+        ["./y"] = "https://h.test:8443/opds/y",
+        ["y/z?p=//a/../b"] = "https://h.test:8443/opds/y/z?p=//a/../b",
+        ["/opds/a%20b;v=1?x=1"] = "https://h.test:8443/opds/a%20b;v=1?x=1",
+        [""] = page,
+        ["http://o.test/a/../b//c"] = "http://o.test/a/../b//c",
+    }) do eq(Sync.resolve(page, href), want, "link " .. href) end
+    eq(Sync.resolve("https://h.test", "?x=1"), "https://h.test/?x=1", "a query on an origin without slash")
+    eq(Sync.resolve(page, nil), nil, "no link")
+    check(pcall(Sync.resolve, "h.test/opds", "/x"), "a catalog address without a scheme: no error here")
 end
 
 -- Full sync -----------------------------------------------------------------------------
@@ -335,6 +349,50 @@ do
     check(sync(NEW):full(), "full sync with endpoints saved by 0.90.4")
     eq(elsewhere(NEW), nil, "saved by 0.90.4: only the new address asked")
     store:close()
+end
+
+-- Store: a refused or failed statement is closed, so the connection still works ------------
+
+for _i, wal in ipairs({ true, false }) do
+    local name = wal and " (WAL)" or " (TRUNCATE)"
+    local path = TMP .. "/db/refused" .. (wal and "wal" or "") .. ".sqlite3"
+    local store, other = Store.open(path, wal), Store.open(path, wal)
+    store:upsertBooks({ { uuid = "u1", title = "T", authors = { "A" }, cover = "/c" } }, 1)
+    store:setCover("u1", "u/u1.jpg", 1, 1)
+    store.conn:set_busy_timeout(0)
+    collectgarbage("stop") -- which would close them, sooner or later
+    for what, write in pairs({
+        setMeta = function() store:setMeta("k", "1") end,
+        upsertBooks = function() store:upsertBooks({ { uuid = "u2", title = "U" } }, 1) end,
+        setFileNames = function() store:setFileNames({ { id = "u1", stem = "s", ext = "epub" } }) end,
+        stale = function() store:markCoversStale({ "u1" }) end,
+        ["all stale"] = function() store:markCoversStale() end,
+        setLocalFile = function() store:setLocalFile("/x", {}) end,
+    }) do
+        other:exclusive(function()
+            other:setMeta("other", "1")
+            check(not pcall(write), what .. ": refused while another writes" .. name)
+        end)
+        local ok, err = pcall(function()
+            store:begin()
+            store:setMeta("after", what)
+            store:commit()
+        end)
+        check(ok, what .. ": the next transaction works" .. name .. ": " .. tostring(err))
+        if not ok then store:rollback() end
+    end
+    -- An error in the middle of a list of books.
+    check(not pcall(store.upsertBooks, store, { { uuid = "u3", title = "V", formats = 5 } }, 1), "a bad book: an error")
+    check(pcall(store.exclusive, store, function() store:setMeta("k", "2") end), "and the store still works" .. name)
+    collectgarbage("restart")
+    other:close()
+    store:close()
+
+    local opened
+    local ok, err = pcall(Store.with, path, wal, function(s) opened = s; error("simulated", 0) end)
+    check(not ok and err == "simulated" and opened.conn == nil, "Store.with: closed after an error, which is passed on")
+    local a, b = Store.with(path, wal, function(s) return s:getMeta("k"), s:count() end)
+    check(a == "2" and b >= 1, "Store.with: returns what's read")
 end
 
 -- Store: an older schema is rebuilt (it's a cache) ---------------------------------------
@@ -762,6 +820,39 @@ do
     Virtual.canFetchCovers = nil
 end
 
+-- On-demand covers: one kept here is asked for only if it changed -------------------------
+
+do
+    local dir = TMP .. "/validators"
+    os.execute("mkdir -p '" .. dir .. "/u'")
+    local store = Store.open(TMP .. "/db/validators.sqlite3", false)
+    local list = {}
+    for _i, id in ipairs({ "kept", "nofile", "empty", "notshown", "none" }) do
+        store:upsertBooks({ { uuid = id, title = id, cover = "/c/" .. id } }, 1)
+        if id ~= "none" then store:setCover(id, "u/" .. id .. ".png", 1, 1, { etag = '"' .. id .. '"', modified = "Mon" }) end
+        table.insert(list, { id = id, href = "/c/" .. id, shown = id ~= "notshown" and id ~= "none" })
+    end
+    for _i, id in ipairs({ "kept", "notshown", "empty" }) do
+        local f = io.open(dir .. "/u/" .. id .. ".png", "w")
+        if id ~= "empty" then f:write("x") end
+        f:close()
+    end
+    store:markCoversStale()
+    Covers.addValidators(store, dir, list)
+    local sent = {}
+    local png = io.open(TMP .. "/sample.png", "rb"):read("*a")
+    local r = Covers.download(function(url, headers)
+        sent[url:match("[^/]+$")] = headers and headers["If-None-Match"] or "all"
+        if headers then return nil, "not modified", "not_modified" end
+        return png, nil, nil, {}
+    end, ORIGIN .. "/", store, dir, list)
+    eq(sent.kept, '"kept"', "a stale cover: only if it changed")
+    for _i, id in ipairs({ "nofile", "empty", "notshown", "none" }) do eq(sent[id], "all", id .. ": fetched whole") end
+    check(r.unchanged == 1 and r.fetched == 4, "one unchanged, the rest fetched")
+    eq(#store:missingCovers(), 0, "none stale or missing afterwards")
+    store:close()
+end
+
 -- Full-size covers for the sleep screen ---------------------------------------------------
 
 do
@@ -1006,6 +1097,17 @@ do
     check(kind == "http" and err:find("refused the user name", 1, true), "a refused login")
     _, _, kind = get({ ["https://books.test/a"] = { 302, { location = "/gone" } } })
     eq(kind, "network", "not reached after a redirect: a network error")
+
+    -- An address that isn't http or https is refused, with a message.
+    for _i, url in ipairs({ "books.test/opds", "books.test:8083/opds", "ftp://books.test/opds" }) do
+        account.url = url
+        body, err, kind = get({}, url)
+        check(body == nil and kind == "http" and #asked == 0 and err:find("http:// or https://", 1, true),
+            url .. ": says what's wrong: " .. tostring(err))
+        local ok, _err, why = Sync.check(url, Http.fetcher(account))
+        check(not ok and tostring(_err):find("http:// or https://", 1, true), "so does the catalog check " .. tostring(why))
+    end
+    account.url = "https://books.test/opds"
 
     -- Downloads: only the last page is in the file; on failure there's none.
     local path = TMP .. "/redirected.epub"
