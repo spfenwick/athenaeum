@@ -40,10 +40,10 @@ local function origin(url)
     return scheme, scheme .. "://" .. (parsed.host or ""):lower() .. ":" .. port
 end
 
--- The address to ask for a catalog's link. One to http on the host of an
+-- The address to ask for a catalog's link or redirect. One to http on the host of an
 -- https catalog is taken for the catalog itself, whatever its port: a server
 -- behind a reverse proxy that doesn't know its public address writes such
--- links. It's asked at the catalog's own scheme and port, so the login is
+-- addresses. It's asked at the catalog's own scheme and port, so the login is
 -- never sent over http, nor to another port.
 local function catalogUrl(server, url)
     local socket_url = require("socket.url")
@@ -59,9 +59,8 @@ local function catalogUrl(server, url)
 end
 
 -- Where a redirect from url leads, or nil and why it isn't followed.
-local function redirectTarget(url, location)
-    local target = require("socket.url").absolute(url, location)
-    target = target:gsub("^%a[%w+.-]*:", string.lower) -- LuaSocket only knows lower-case schemes
+local function redirectTarget(server, url, location)
+    local target = catalogUrl(server, require("socket.url").absolute(url, location))
     local scheme = origin(target)
     if not PORTS[scheme] then return nil, "Refused a redirect to an address that isn't http or https." end
     if origin(url) == "https" and scheme ~= "https" then
@@ -122,7 +121,7 @@ local function request(server, url, extra_headers, new_sink, file)
             break
         end
         redirects = redirects + 1
-        local target, why = redirectTarget(url, location)
+        local target, why = redirectTarget(server, url, location)
         if not target then
             info.refused = why
             break

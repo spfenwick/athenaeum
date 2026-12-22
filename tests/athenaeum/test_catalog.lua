@@ -918,9 +918,28 @@ do
         "download link to another host: login not sent")
     os.remove(TMP .. "/linked.epub")
 
-    body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "http://books.test/b" }, "x" },
-        ["http://books.test/b"] = { 200, nil, "plain" } })
+    body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "http://other.test/b" }, "x" },
+        ["http://other.test/b"] = { 200, nil, "plain" } })
     check(body == nil and kind == "http" and #asked == 1 and err:find("https to http", 1, true), "https to http: refused")
+    -- To http on the catalog's own host (a reverse proxy): as for links.
+    for name, location in pairs({ ["default port"] = "http://books.test/b", ["internal port"] = "http://books.test:8083/b" }) do
+        body = get({ ["https://books.test/a"] = { 302, { location = location }, "x" },
+            ["https://books.test/b"] = { 200, nil, "ok" } })
+        check(body == "ok" and #asked == 2 and asked[2].auth == auth,
+            "http redirect on the catalog's host, " .. name .. ": asked at its own address, with the login")
+    end
+    account.url = "https://books.test:8443/opds"
+    body = get({ ["https://books.test:8443/a"] = { 302, { location = "http://books.test/b" } },
+        ["https://books.test:8443/b"] = { 200, nil, "ok" } }, "https://books.test:8443/a")
+    check(body == "ok" and asked[2].auth == auth, "http redirect, catalog on its own port")
+    account.url = "https://books.test/opds"
+    body = get({ ["https://books.test/a"] = { 302, { location = "https://other.test/x" } },
+        ["https://other.test/x"] = { 302, { location = "http://books.test/b" } },
+        ["https://books.test/b"] = { 200, nil, "ok" } })
+    check(body == "ok" and asked[2].auth == nil and asked[3].auth == nil, "by way of another host: login stays dropped")
+    body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "http://books.test/a" } } })
+    check(body == nil and kind == "http" and #asked == 6 and err:find("Too many redirects", 1, true),
+        "a page redirected to its own http address: ends")
     body, _, kind = get({ ["https://books.test/a"] = { 302, { location = "file:///etc/passwd" } } })
     check(body == nil and kind == "http" and #asked == 1, "neither http nor https: refused")
     body, err, kind = get({ ["https://books.test/a"] = { 302, { location = "/a" } } })
