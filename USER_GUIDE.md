@@ -86,6 +86,8 @@ If a KOReader or ZenOS update breaks part of Athenæum, it turns that part off a
 | --- | --- |
 | A cloud book shows an old cover | Athenæum → More → Covers → Refresh all covers |
 | New books on the server don't appear | Athenæum → Status → Sync now; for edited or removed books, Full sync |
+| Athenæum says it's turned off | It needs ZenOS 4.5.0 or later, or an update changed something it relies on: Athenæum → Status gives the reason. Until then only Status, More and Updates can be opened |
+| "The server redirected to …, where the user name and password aren't sent" | The catalog's address leads to another one (often `http://` to `https://`). The login is only sent to the address in KOReader's OPDS catalog: correct it there |
 | Athenæum says part of it was turned off | Usually after a KOReader or ZenOS update. Check Athenæum → Status and `crash.log`, then update the plugin |
 
 Don't copy Athenæum between devices with Concordance's settings sync; it updates itself.

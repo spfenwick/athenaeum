@@ -79,6 +79,11 @@ Written 2026-12-03.
   removed; nothing syncs until a server is chosen. An existing user who
   relied on it sees the wizard, which offers that server with one tap.
   e2e checks nothing reaches the server before Finish (44 checks).
+- 2026-12-22: without ZenOS (or while Athenæum is turned off for another
+  reason), Athenæum's steps are left out, as planned under "The flow", and
+  nothing else of it runs: `main.lua` only schedules the wizard
+  (`Library.scheduleQuickstart`), for Concordance's steps, which
+  Concordance leaves to Athenæum whenever its module is loaded.
 
 Four parts that go together:
 

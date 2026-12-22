@@ -867,8 +867,94 @@ do
     local ok = Library.moveCatalog(new, other)
     check(not ok and lfs.attributes(Library.dbPath(new), "mode") == "file", "a database already there: nothing moved")
     Library.job = { mode = "full" }
-    check(not Library.moveCatalog(new, { url = "https://fourth.example.org/opds" }), "not moved while a job runs")
+    local fourth = { url = "https://fourth.example.org/opds" }
+    check(not Library.moveCatalog(new, fourth), "not moved while a job runs")
     Library.job = nil
+    local Covers = require("athenaeum/catalog/covers")
+    Covers.job = {}
+    check(not Library.moveCatalog(new, fourth), "not moved while covers download")
+    Covers.job, Covers.sleep_job = nil, {}
+    check(not Library.moveCatalog(new, fourth), "not moved while a sleep cover downloads")
+    Covers.sleep_job = nil
+    check(lfs.attributes(Library.dbPath(new), "mode") == "file" and not lfs.attributes(Library.dbPath(fourth)),
+        "refused: nothing moved")
+
+    -- A database with a write-ahead log: what's in the log moves too, with
+    -- or without a checkpoint; all of it goes back if a part can't move.
+    do
+        local SQ3 = require("lua-ljsqlite3/init")
+        local a, b = { url = "https://wal-a.test/opds" }, { url = "https://wal-b.test/opds" }
+        local pa, pb = Library.dbPath(a), Library.dbPath(b)
+        local real_rename, real_open = os.rename, SQ3.open
+        local function copy(from, to)
+            local i = assert(io.open(from, "rb")); local data = i:read("*a"); i:close()
+            local o = assert(io.open(to, "wb")); o:write(data); o:close()
+        end
+        local function clear()
+            for _i, s in ipairs({ a, b }) do
+                for _j, ext in ipairs({ "", "-wal", "-shm", "-journal" }) do os.remove(Library.dbPath(s) .. ext) end
+                rmrf(Library.coversDir(s))
+            end
+        end
+        -- As after a crash: a log not yet in the database, and covers.
+        local function crashed()
+            clear()
+            local tmp = TMP .. "/db/wal.sqlite3"
+            for _i, ext in ipairs({ "", "-wal", "-shm" }) do os.remove(tmp .. ext) end
+            local store = Store.open(tmp, true)
+            store.conn:exec("PRAGMA wal_checkpoint(TRUNCATE);")
+            store:setMeta("in_log", "yes")
+            for _i, ext in ipairs({ "", "-wal" }) do copy(tmp .. ext, pa .. ext) end
+            store:close()
+            lfs.mkdir(Library.coversDir(a))
+            copy(pa, Library.coversDir(a) .. "/1.jpg")
+            check(lfs.attributes(pa .. "-wal", "size") > 0, "a database with a log")
+        end
+        local function inLog(path)
+            local store = Store.open(path, true)
+            local value = store:getMeta("in_log")
+            store:close()
+            return value
+        end
+
+        crashed()
+        copy(pa .. "-wal", pb .. "-shm") -- left there by another database
+        check(Library.moveCatalog(a, b), "database with a log moved")
+        check(not lfs.attributes(pa) and not lfs.attributes(pa .. "-wal") and not lfs.attributes(pb .. "-shm"),
+            "nothing left behind, nor another's log beside it")
+        eq(inLog(pb), "yes", "with what was in its log")
+        check(lfs.attributes(Library.coversDir(b) .. "/1.jpg"), "and its covers")
+
+        crashed()
+        SQ3.open = function() error("can't open") end
+        local moved = Library.moveCatalog(a, b)
+        SQ3.open = real_open
+        check(moved and inLog(pb) == "yes", "not checkpointed: the log moved with it")
+
+        for _i, stuck in ipairs({ "-wal", "-covers" }) do
+            crashed()
+            SQ3.open = function() error("can't open") end
+            local failing = stuck == "-covers" and Library.coversDir(a) or pa .. stuck
+            os.rename = function(from, to) -- luacheck: ignore 122
+                if from == failing then return nil, "stuck" end
+                return real_rename(from, to)
+            end
+            local done, why = Library.moveCatalog(a, b)
+            os.rename, SQ3.open = real_rename, real_open -- luacheck: ignore 122
+            check(not done and why == "stuck", stuck .. " can't move: refused")
+            check(not lfs.attributes(pb) and not lfs.attributes(pb .. "-wal") and lfs.attributes(Library.coversDir(a)),
+                stuck .. " can't move: nothing at the new address")
+            eq(inLog(pa), "yes", stuck .. " can't move: all put back")
+        end
+
+        -- Covers already there without a database: not mixed up with these.
+        crashed()
+        lfs.mkdir(Library.coversDir(b))
+        copy(pa, Library.coversDir(b) .. "/other.jpg")
+        check(not Library.moveCatalog(a, b) and lfs.attributes(pa) and not lfs.attributes(pb),
+            "other covers there: refused, database put back")
+        clear()
+    end
 
     -- Two catalogs with the title, or a choice without one: not asked.
     Library.save("server", { url = "https://gone.example.org/opds", username = "u", title = "My Library" })
@@ -877,6 +963,28 @@ do
     Library.save("server", { url = "https://gone.example.org/opds", username = "u" })
     catalogs({ new })
     eq(Library.movedServer(), nil, "an older choice without a title: none offered")
+
+    -- Yes while a cover downloads: moved once it's done.
+    package.loaded["athenaeum/library/menu"] = nil -- asks again
+    require("athenaeum/library/menu")
+    local real_schedule = UIManager.scheduleIn
+    local later
+    UIManager.scheduleIn = function(_self, _delay, fn) later = fn end
+    local newer = { title = "My Library", url = "https://newer.example.org/opds", username = "u", password = "p" }
+    catalogs({ newer })
+    Library.save("server", Library.serverChoice(new))
+    Library.askMovedServer()
+    Covers.job = {}
+    shown[#shown].ok_callback()
+    check(later and Library.isChosen(new, Library.settings().server) and not lfs.attributes(Library.dbPath(newer)),
+        "a cover downloading: not moved yet")
+    Covers.job = nil
+    later()
+    check(Library.isChosen(newer, Library.settings().server) and lfs.attributes(Library.dbPath(newer))
+        and not lfs.attributes(Library.dbPath(new)), "moved when it's done")
+    UIManager.scheduleIn = real_schedule
+    os.remove(Library.dbPath(newer))
+    rmrf(Library.coversDir(newer))
 
     for _i, p in ipairs({ Library.dbPath(new), Library.dbPath(other) }) do os.remove(p) end
     rmrf(Library.coversDir(new))
@@ -1049,6 +1157,54 @@ do
     check(dialog().title:find("Sync server: Home", 1, true), "both in the summary")
     tap("Finish")
     check(c_done and c_synced and Library.settings().quickstart_done, "both marked done, Concordance's sync started")
+
+    -- Athenæum turned off (no ZenOS): Concordance's steps only, the welcome
+    -- says why, and Athenæum is asked about once it runs.
+    do
+        local Guard = require("athenaeum/support/guard")
+        c_done, c_synced = false, false
+        Library.save("server", nil)
+        Library.save("quickstart_done", nil)
+        Guard.unavailable.library, Guard.zenos_missing = { "needs ZenOS" }, true
+        check(not Library.quickstartNeeded(), "turned off: Athenæum's own steps aren't needed")
+        local n_before = #synced
+        check(Library.runQuickstart(), "turned off: the wizard still runs for Concordance")
+        check(dialog().title:find("Set up Concordance", 1, true) and dialog().title:find("Not Athenæum: it needs ZenOS", 1, true),
+            "turned off: the welcome screen says so")
+        tap("Set up now")
+        check(dialog().title:find("Sync server", 1, true), "turned off: straight to Concordance's steps")
+        tap("Use Home")
+        tap("Finish")
+        check(c_done and c_synced and #synced == n_before, "turned off: Concordance set up, no Athenæum sync")
+        check(Library.settings().quickstart_done == nil, "turned off: Athenæum still to be set up")
+        local n_shown = #shown
+        check(not Library.runQuickstart(), "turned off: nothing more to set up")
+        check(not Library.runQuickstart({ from_menu = true }), "turned off: no wizard from the menu")
+        for i = n_shown + 1, #shown do check(not shown[i].buttons, "turned off: no wizard screen") end
+
+        -- Nor does anything else run; the menu says why.
+        local loaded, opened = Library.loaded_key, false
+        local real_open = Store.open
+        Store.open = function() opened = true error("opened") end
+        Library.save("server", Library.serverChoice(lib))
+        real.load()
+        eq(real.sync("quick", true), false, "turned off: no sync")
+        eq(Library.loaded_key, loaded, "turned off: no load")
+        local items = Library.menuEntry({ version = "9.9.9", path = "/p" }).sub_item_table_func()
+        local open = {}
+        for _i, item in ipairs(items) do open[#open + 1] = tostring(not item.enabled_func or item.enabled_func()) end
+        eq(table.concat(open, " "), "false false true true true", "turned off: Status, More and Updates can be opened")
+        eq(items[3].text_func(), "Status: turned off", "turned off: the status row")
+        local status = Library.statusText()
+        check(status:find("Athenæum is turned off.", 1, true) and status:find("library not started: needs ZenOS", 1, true),
+            "turned off: the Status page gives the reason")
+        check(not opened, "turned off: the catalog database isn't opened")
+        Store.open = real_open
+        Library.save("server", nil)
+        Guard.unavailable.library, Guard.zenos_missing = nil, false
+        check(Library.quickstartNeeded(), "ZenOS back: Athenæum is asked about")
+        Library.save("quickstart_done", true)
+    end
     package.loaded["concordance/quickstart"] = nil
 
     -- Choosing the catalog in the menu: checked first.

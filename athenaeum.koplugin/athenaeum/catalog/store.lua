@@ -134,6 +134,34 @@ function Store:begin() self.conn:exec("BEGIN;") end
 function Store:commit() self.conn:exec("COMMIT;") end
 function Store:rollback() pcall(self.conn.exec, self.conn, "ROLLBACK;") end
 
+-- Runs one statement, finished with even if it fails: one that finds the
+-- database busy stays in progress otherwise (conn:exec leaves it to the
+-- garbage collector), and nothing written after it is committed.
+local function execClosed(conn, sql)
+    local stmt = conn:prepare(sql)
+    local ok, err = pcall(stmt.step, stmt)
+    stmt:close()
+    if not ok then error(err, 0) end
+end
+
+--- Runs fn holding the database's write lock, in one transaction (undone
+-- if fn throws, or it can't be committed; the error is passed on). Another
+-- process's withLock waits for it: the cover files are only renamed into
+-- place, and removed, under it (see covers.lua). Returns what fn returns.
+function Store:withLock(fn)
+    execClosed(self.conn, "BEGIN IMMEDIATE;")
+    local ok, res = pcall(function()
+        local r = fn()
+        execClosed(self.conn, "COMMIT;")
+        return r
+    end)
+    if not ok then
+        self:rollback()
+        error(res, 0)
+    end
+    return res
+end
+
 function Store:getMeta(key)
     local row = self:run("SELECT value FROM meta WHERE key = ?;", key)
     local value = row and row[1]

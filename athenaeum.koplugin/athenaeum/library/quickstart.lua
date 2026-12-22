@@ -4,7 +4,10 @@ the catalog from KOReader's OPDS catalogs (and check it answers), confirm
 the library folder. Athenæum runs the wizard, with Concordance's steps
 too when Concordance is installed (concordance/quickstart.lua, found as
 package.loaded["concordance/quickstart"]): at the first file browser start
-while no catalog is chosen, and from the menu (Catalog → Set up…).
+while no catalog is chosen, and from the menu (Catalog → Set up…). While
+Athenæum is turned off (no ZenOS...), its own steps are left out: the wizard
+still runs for Concordance, which leaves it to Athenæum whenever that's
+loaded.
 
 The first version only reads KOReader's OPDS catalogs: with none, it says
 where to add one. Settings: quickstart_done (this device's settings.lua)
@@ -15,6 +18,7 @@ local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
+local Guard = require("athenaeum/support/guard")
 local Library = require("athenaeum/library")
 local QuickstartCore = require("athenaeum/support/quickstartcore")
 
@@ -211,9 +215,10 @@ function Library.quickstartSteps()
 end
 
 --- Whether Athenæum needs setting up: no catalog chosen, and the wizard
--- neither finished nor declined on this device.
+-- neither finished nor declined on this device. Not while it's turned off:
+-- it's asked about once it runs.
 function Library.quickstartNeeded()
-    return Library.settings().server == nil and not Library.settings().quickstart_done
+    return Guard.ok("library") and Library.settings().server == nil and not Library.settings().quickstart_done
 end
 
 local function concordanceSteps()
@@ -226,6 +231,10 @@ end
 -- if it's installed and needs them.
 function Library.runQuickstart(opts)
     opts = opts or {}
+    if opts.from_menu and not Guard.ok("library") then
+        Library.notifyOff()
+        return false
+    end
     local C = not opts.from_menu and concordanceSteps() or nil
     local with_a = opts.from_menu or Library.quickstartNeeded()
     local with_c = C and C.needed() or false
@@ -234,6 +243,8 @@ function Library.runQuickstart(opts)
     if with_a then
         for _i, s in ipairs(Library.quickstartSteps()) do table.insert(steps, s) end
         table.insert(lines, _("• Athenæum: your library's catalog, from KOReader's OPDS catalog, and the folder its books are listed in."))
+    elseif Guard.zenos_missing then
+        table.insert(lines, T(_("• Not Athenæum: it needs ZenOS %1 or later."), Guard.ZENOS_VERSION))
     end
     if with_c then
         for _i, s in ipairs(C.steps()) do table.insert(steps, s) end
@@ -283,7 +294,7 @@ function Library.maybeQuickstart(tries)
         tries = (tries or 0) + 1
         if tries <= RETRIES then
             UIManager:scheduleIn(RETRY_DELAY, function()
-                require("athenaeum/support/guard").call("jobs", Library.maybeQuickstart, tries)
+                Guard.call("jobs", Library.maybeQuickstart, tries)
             end)
         end
         return

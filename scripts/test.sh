@@ -1,6 +1,6 @@
 #!/bin/sh
 # Athenæum's quick tests: syntax, lint (luacheck, when installed), the
-# updater, the settings files.
+# updater, the settings files, main.lua and the setup wizard's core.
 # The rest need a KOReader emulator build: tests/athenaeum/run_tests.sh
 set -eu
 
@@ -33,3 +33,5 @@ if [ -f "../concordance/concordance.koplugin/concordance/quickstartcore.lua" ]; 
         || { echo "quickstartcore.lua differs from ../concordance/concordance.koplugin/concordance/quickstartcore.lua" >&2; exit 1; }
 fi
 "$lua_bin" tests/test_athenaeum_settings.lua
+"$lua_bin" tests/test_main.lua
+"$lua_bin" tests/test_quickstartcore.lua

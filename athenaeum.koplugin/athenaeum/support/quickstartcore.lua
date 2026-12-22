@@ -122,6 +122,9 @@ end
 function QuickstartCore:start(skip_welcome)
     self.steps = self:applicable()
     self.pos = 0
+    -- Back here from the steps: they go forward again, or a first step
+    -- that's passed over would lead straight back.
+    self.backward = false
     if #self.steps == 0 then return false end
     if skip_welcome then
         self.no_welcome = true

@@ -105,7 +105,7 @@ are written by `Store:upsertBooks` during sync (`catalog/sync.lua`).
 
 | Column | Type | Meaning |
 |---|---|---|
-| `uuid` | TEXT PK | Calibre book UUID (OPDS `<id>`). |
+| `uuid` | TEXT PK | Calibre book UUID (OPDS `<id>`). An `<id>` that isn't a `urn:uuid:` is kept as it is, so it can hold any characters. |
 | `calibre_id` | INTEGER | Calibre's numeric book ID. |
 | `title` | TEXT | Title as given by the catalog. |
 | `authors` | TEXT | Authors, joined with `\n`. |
@@ -124,7 +124,7 @@ are written by `Store:upsertBooks` during sync (`catalog/sync.lua`).
 | `series_index` | REAL | The book's position in that series feed. |
 | `seen` | INTEGER | Stamp (unix time) of the last full sync that listed this book. |
 | `series_seen` | INTEGER | Stamp of the last series pass that listed this book in a series. |
-| `cover_file` | TEXT | Downloaded cover's file name, relative to the covers folder. |
+| `cover_file` | TEXT | Downloaded cover's file name, relative to the covers folder: `<first two characters>/<uuid>.<ext>`, or `_/<MD5 of the id>.<ext>` for an id with anything but letters, digits and hyphens (`Covers.fileFor`). |
 | `cover_w`, `cover_h` | INTEGER | Downloaded cover's pixel size. |
 | `cover_failed` | INTEGER | Unix time of the last failed download. The download is retried once this is older than the retry window. |
 | `cover_stale` | INTEGER | `1` means the kept cover must be downloaded again. The old file is shown until then. |
@@ -206,6 +206,16 @@ This is a key/value table (`getMeta` / `setMeta`).
   `cover_file` (or a stale one), newest first, skipping recent failures.
   The results are written with `setCover`, `setCoverUnchanged` or
   `setCoverFailed`.
+- **Cover files:** an on-demand cover job can run beside a sync or a batch
+  of covers. A cover is written to a part file named for its process, then
+  renamed into place and recorded under the database's write lock
+  (`Store:withLock`). `Covers.cleanup`, after a sync, checks each unused
+  file again and removes it under the same lock, and leaves part files less
+  than an hour old.
+- **Moving to a new address** (`Library.moveCatalog`): not while a sync or
+  cover download runs. The write-ahead log is checkpointed first, and the
+  database, its `-wal`, `-shm` and `-journal`, and the covers folder move
+  together or not at all.
 
 ## Schema versioning and migration
 

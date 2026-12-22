@@ -191,26 +191,64 @@ function Library.coversDir(server)
     return DataStorage:getSettingsDir() .. "/athenaeum/" .. serverKey(server) .. "-covers"
 end
 
+--- What background job may have the catalog database or the covers folder
+-- open, or nil.
+function Library.catalogInUse()
+    if Library.job then return "a sync is running" end
+    if Covers.active() then return "a cover download is running" end
+end
+
+-- Puts what's in a database's write-ahead log into the database itself, so
+-- the database file is complete without it. Not vital (the log is moved
+-- with it), so a database that can't be opened is left as it is. Not
+-- Store.open: that would rebuild another version's.
+local function checkpoint(path)
+    if (lfs.attributes(path .. "-wal", "size") or 0) == 0 then return end
+    local ok, err = pcall(function()
+        local conn = require("lua-ljsqlite3/init").open(path)
+        local done, cerr = pcall(function()
+            conn:set_busy_timeout(5000)
+            conn:exec("PRAGMA wal_checkpoint(TRUNCATE);")
+        end)
+        conn:close()
+        if not done then error(cerr, 0) end
+    end)
+    if not ok then logger.warn("Athenaeum: catalog database not checkpointed:", err) end
+end
+
 --- Moves the catalog database and covers kept for one catalog (a saved
 -- choice, old) to another's (new: its URL changed), so the same library at
 -- a new address keeps its books and covers. Not while a job runs (it
--- may have the database open). Returns true, or false and why; a
--- database already there for new is left alone (nothing is moved).
+-- may have the database or covers open). Returns true, or false and why; a
+-- database already there for new is left alone. All or nothing: a database
+-- without its log would lose what's in it, and one without its covers would
+-- list covers that aren't there.
 function Library.moveCatalog(old, new)
-    if Library.job then return false, "a sync is running" end
+    local in_use = Library.catalogInUse()
+    if in_use then return false, in_use end
     local from, to = Library.dbPath(old), Library.dbPath(new)
     if from == to then return true end
     if lfs.attributes(to, "mode") then return false, "a catalog database is already there" end
+    local moves = {}
     if lfs.attributes(from, "mode") then
-        local ok, err = os.rename(from, to)
-        if not ok then return false, err end
-        for _i, ext in ipairs({ "-wal", "-shm" }) do
-            if lfs.attributes(from .. ext, "mode") then os.rename(from .. ext, to .. ext) end
+        checkpoint(from)
+        for _i, ext in ipairs({ "", "-wal", "-shm", "-journal" }) do
+            -- One left there without its database would be taken for the moved one's.
+            if ext ~= "" then os.remove(to .. ext) end
+            if lfs.attributes(from .. ext, "mode") then moves[#moves + 1] = { from .. ext, to .. ext } end
         end
     end
     local covers_from, covers_to = Library.coversDir(old), Library.coversDir(new)
-    if lfs.attributes(covers_from, "mode") == "directory" and not lfs.attributes(covers_to, "mode") then
-        os.rename(covers_from, covers_to)
+    if lfs.attributes(covers_from, "mode") == "directory" then moves[#moves + 1] = { covers_from, covers_to } end
+    for i, move in ipairs(moves) do
+        local ok, err = os.rename(move[1], move[2])
+        if not ok then
+            for j = i - 1, 1, -1 do
+                local undone, uerr = os.rename(moves[j][2], moves[j][1])
+                if not undone then logger.err("Athenaeum: moving the catalog back:", uerr) end
+            end
+            return false, err
+        end
     end
     return true
 end
@@ -238,6 +276,7 @@ end
 -- controller, which may still be reading that part of the screen.
 function Library.loadShowingProgress(touchmenu_instance)
     if touchmenu_instance then touchmenu_instance:closeMenu() end
+    if not Guard.ok("library") then return end
     local InfoMessage = require("ui/widget/infomessage")
     local msg = InfoMessage:new{ text = _("Loading cloud books…"), dismissable = false }
     UIManager:show(msg)
@@ -320,7 +359,9 @@ local function loadKey(server, folder)
 end
 
 --- Reads the catalog, matches local files, and updates the cloud books shown.
+-- Nothing while the library is turned off (its cloud books are gone).
 function Library.load()
+    if not Guard.ok("library") then return end
     local server, folder = Library.server(), Library.folder()
     Library.loaded_key = nil -- set once loaded
     Library.applyBadges()
@@ -634,6 +675,11 @@ function Library.notify(text)
     Notification:notify(text, Notification.SOURCE_ALWAYS_SHOW)
 end
 local notify = Library.notify
+
+--- Says that Athenæum is turned off (no ZenOS, or after an error).
+function Library.notifyOff()
+    notify(_("Athenæum is turned off. See Athenæum → Status."))
+end
 
 -- Downloading --------------------------------------------------------------------
 

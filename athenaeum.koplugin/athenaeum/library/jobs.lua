@@ -147,6 +147,10 @@ end
 -- network functions (Guard's "sync"). Without them the cached catalog is
 -- still shown. True (and, unless quiet, a message) when they're off.
 local function syncOff(quiet)
+    if not Guard.ok("library") then
+        if not quiet then Library.notifyOff() end
+        return true
+    end
     if Guard.ok("sync") then return false end
     if not quiet then
         notify(_("Athenæum: syncing and downloads are off after a KOReader change. See Athenæum → Status."))
@@ -399,6 +403,12 @@ local function backgroundCheck()
 end
 local scheduledCheck = Guard.task("jobs", backgroundCheck)
 
+--- The setup wizard, a little after the file browser opens, if Athenæum or
+-- Concordance needs setting up (it checks).
+function Library.scheduleQuickstart()
+    UIManager:scheduleIn(QUICKSTART_DELAY, Guard.task("jobs", Library.maybeQuickstart))
+end
+
 --- The file browser opened: at startup, and again each time a book is closed.
 function Library.onFileManagerReady()
     local t_start = Timing.start()
@@ -415,8 +425,7 @@ function Library.onFileManagerReady()
     end
     -- The chosen catalog's URL changed: ask, once the browser is drawn.
     if not server then UIManager:scheduleIn(CHECK_DELAY, Guard.task("jobs", Library.askMovedServer)) end
-    -- The setup wizard, if Athenæum or Concordance needs setting up (it checks).
-    UIManager:scheduleIn(QUICKSTART_DELAY, Guard.task("jobs", Library.maybeQuickstart))
+    Library.scheduleQuickstart()
     Timing.record(reopened and "startup: plugin (reopened)" or "startup: plugin", Timing.since(t_start),
         reopened and "catalog already loaded" or "catalog load")
 end

@@ -137,7 +137,8 @@ end
 
 --- The Status page's text: headed sections, laid out as Concordance's.
 function Library.statusText()
-    local server = Library.server()
+    local on = Guard.ok("library")
+    local server = on and Library.server() or nil
     local lines = {}
     -- A heading, then its lines indented under it.
     local function section(heading, items)
@@ -165,7 +166,7 @@ function Library.statusText()
                 scan = _("Checking the folder…") })[Library.job.mode] or _("Downloading covers…"))
         end
     else
-        table.insert(overview, _("No catalog chosen."))
+        table.insert(overview, on and _("No catalog chosen.") or _("Athenæum is turned off."))
     end
     if #problems == 0 then table.insert(overview, _("Problems since KOReader started: none")) end
     section(_("Overview"), overview)
@@ -202,6 +203,7 @@ end
 --- The Status row's text: when the catalog was last synced, or what's
 -- wrong. Reads the catalog database (a quick lookup).
 function Library.statusSummary()
+    if not Guard.ok("library") then return _("Status: turned off") end
     local server = Library.server()
     if not server then
         if Library.settings().server then return _("Status: catalog not found") end
@@ -221,7 +223,7 @@ end
 function Library.showStatus()
     local TextViewer = require("ui/widget/textviewer")
     local viewer
-    local has_server = Library.server() ~= nil
+    local has_server = Guard.ok("library") and Library.server() ~= nil
     local function run(mode)
         return Guard.task("jobs", function()
             UIManager:close(viewer)
@@ -281,7 +283,7 @@ end
 
 --- More: what's rarely needed. The syncs' schedule, the covers, timings.
 local function moreMenu()
-    local has_server = function() return Library.server() ~= nil end
+    local has_server = function() return Guard.ok("library") and Library.server() ~= nil end
     local modes = {}
     for _i, mode in ipairs(FULL_SYNC_MODES) do
         table.insert(modes, {
@@ -358,7 +360,9 @@ end
 --- Tools → Athenæum: where the library is, how its books are shown, how
 -- it's doing (and Sync now, on the Status page), then the rest. Syncs run
 -- on their own, so running one is on the Status page, not here.
+-- While Athenæum is turned off, only Status, More and Updates can be opened.
 function Library.menuEntry(plugin)
+    local function on() return Guard.ok("library") end
     return {
         text = _("Athenæum"),
         sorting_hint = "tools",
@@ -375,12 +379,14 @@ function Library.menuEntry(plugin)
                         return _("Catalog: none")
                     end,
                     help_text = _("Your library's catalog, from those added in KOReader's OPDS catalog plugin, and the folder its books are listed and downloaded in. Choosing a catalog runs a full sync."),
+                    enabled_func = on,
                     sub_item_table_func = Library.catalogMenu,
                     separator = true,
                 },
                 {
                     text = _("Show on covers"),
                     help_text = _("Badges on the covers in the library folder, showing where each book is."),
+                    enabled_func = on,
                     sub_item_table_func = function()
                         local badges = {}
                         for _i, badge in ipairs(Library.BADGES) do
@@ -419,6 +425,27 @@ function Library.menuEntry(plugin)
     }
 end
 
+local MOVE_WAIT, MOVE_TRIES = 2, 150 -- s, times: for a sync or cover download to finish
+
+-- Yes to askMovedServer: chosen's database and covers go to s, once no
+-- background job is using them (starting afresh instead would download
+-- every cover again).
+local function useMovedServer(chosen, s, tries)
+    if not Library.isChosen(chosen, Library.settings().server) then return end -- another chosen meanwhile
+    if Library.catalogInUse() and tries < MOVE_TRIES then
+        if tries == 0 then Library.notify(_("Athenæum: waiting for a download to finish…")) end
+        UIManager:scheduleIn(MOVE_WAIT, Guard.task("jobs", function() useMovedServer(chosen, s, tries + 1) end))
+        return
+    end
+    local ok, why = Library.moveCatalog(chosen, s)
+    if not ok then
+        logger.warn("Athenaeum: kept a new catalog database for the moved catalog:", why)
+    end
+    Library.save("server", Library.serverChoice(s))
+    Library.loadShowingProgress()
+    Library.sync("full")
+end
+
 local asked_moved -- once per KOReader session
 
 --- The chosen catalog isn't among the OPDS catalogs, but one there has its
@@ -438,15 +465,7 @@ function Library.askMovedServer()
         text = T(_("No OPDS catalog has the address %1.\n\nUse %2 (%3)?"),
             chosen.url or "?", s.title or s.url, s.url),
         ok_text = _("Use it"),
-        ok_callback = Guard.task("jobs", function()
-            local ok, why = Library.moveCatalog(chosen, s)
-            if not ok then
-                logger.warn("Athenaeum: kept a new catalog database for the moved catalog:", why)
-            end
-            Library.save("server", Library.serverChoice(s))
-            Library.loadShowingProgress()
-            Library.sync("full")
-        end),
+        ok_callback = Guard.task("jobs", function() useMovedServer(chosen, s, 0) end),
     })
 end
 

@@ -45,6 +45,13 @@ function Athenaeum:onDispatcherRegisterActions()
     })
 end
 
+-- Whether the library runs: not without ZenOS (or with an old one), after
+-- another failed startup check, or once an error turned it off. Then the
+-- plugin is only its menu (Status, updates) and Concordance's setup wizard.
+local function libraryOn()
+    return require("athenaeum/support/guard").ok("library")
+end
+
 function Athenaeum:init()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
@@ -63,19 +70,27 @@ function Athenaeum:init()
                 end)
             end
         end
-        Library.installDeleteHooks()
-        Library.installCatalogMetadataHook()
-        if Virtual.installed and require("athenaeum/support/guard").ok("library") then Library.installHistory() end
+        if libraryOn() then
+            Library.installDeleteHooks()
+            Library.installCatalogMetadataHook()
+            Library.installHistory()
+        end
     end
     -- Not in tests: an update prompt would get in their way.
     if not fixturePath() then Updater.scheduleCheck(self) end
     if self.ui.document then return end -- reader: menu only
     local fixture = loadFixture()
     if fixture then
+        if not libraryOn() then return end
         Virtual.details = nil
         Library.fixture = true -- the catalog never changes
         Virtual.setCatalog(fixture.library_dir or G_reader_settings:readSetting("home_dir"),
             fixture.books)
+        return
+    end
+    if not libraryOn() then
+        -- Concordance leaves the wizard to us whenever Athenæum is loaded.
+        Library.scheduleQuickstart()
         return
     end
     require("athenaeum/support/guard").call("jobs", Library.onFileManagerReady)
@@ -86,19 +101,23 @@ function Athenaeum:addToMainMenu(menu_items)
 end
 
 function Athenaeum:onNetworkConnected()
-    if not self.ui.document then
+    if not self.ui.document and libraryOn() then
         require("athenaeum/support/guard").call("jobs", Library.onNetworkConnected)
     end
 end
 
 function Athenaeum:onResume()
-    if not self.ui.document then
+    if not self.ui.document and libraryOn() then
         require("athenaeum/support/guard").call("jobs", Library.onResume)
     end
 end
 
 function Athenaeum:onAthenaeumSync()
-    require("athenaeum/support/guard").call("jobs", Library.sync, "quick")
+    if libraryOn() then
+        require("athenaeum/support/guard").call("jobs", Library.sync, "quick")
+    else
+        Library.notifyOff()
+    end
     return true
 end
 
