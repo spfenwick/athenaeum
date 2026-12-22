@@ -95,7 +95,7 @@ Baseline checks (`scripts/test.sh`):
 - **Issue:** `listingMayHaveChanged` checks `(r.covers.fetched or 0) > 0 or (r.covers.failed or 0) > 0`, omitting `(r.covers.unchanged or 0) > 0`. After **Refresh all covers** marks covers stale in memory (`b.cover_stale = true`), a batch where all covers return `304` clears `cover_stale` in SQLite but skips `Library.load()`. Scrolling then triggers on-demand `Covers.request()`, which re-downloads them unconditionally because `covers.lua` (L330) omits `etag`/`modified`.
 - **Fix:** Add `or (r.covers.unchanged or 0) > 0` to `listingMayHaveChanged`.
 - **Assessment: partly valid.** The flag does stay set in memory: `listingMayHaveChanged` returned false for a batch of 304s. The stated consequence is wrong, though: a book with a cover file is reported as ready even when it's stale, so scrolling doesn't ask for it again. By reading, only a request that already includes a stale book downloads it in full, which costs data but shows nothing wrong. `Covers.request` does omit `etag` and `modified`.
-- **Plan:** Low priority. Count `unchanged` too, but only reload after the last batch, as reloading a large catalog after every batch of 304s would cost more than it saves. Pass `etag` and `modified` in on-demand requests. Test both.
+- **Plan:** Low priority. Count `unchanged` too, but only reload after the last batch (tracking `unchanged_total` across batches so a series of 304 batches interrupted by network loss still reloads once when `not more`), as reloading a large catalog after every batch of 304s would cost more than it saves. Pass `etag` and `modified` in on-demand requests — look them up from `store` inside the `Covers.download` subprocess rather than selecting `cover_etag`/`cover_modified` into UI memory for every row in `Store:listing()`. Test both.
 
 ### 8. `Guard` omits `"sleep"` from `"library"` cascade and `Guard.statusText()`
 - **File:** `athenaeum.koplugin/athenaeum/support/guard.lua` (L70–L76, L314–L327)
@@ -109,7 +109,7 @@ Baseline checks (`scripts/test.sh`):
 - **Issue:** When `pollDownload()` pops `next_req` and `Subprocess.start` fails (`not pid`), `start()` calls `req.on_done` (without `pcall`) and returns without draining the remaining items in `Downloads.queue`, stranding them indefinitely. In `Library.download`, `Downloads.isQueued(id)` is checked before `NetworkMgr:runWhenConnected(go)`, so tapping Download twice while Wi-Fi is connecting queues duplicate downloads.
 - **Fix:** Drain subsequent queued requests on `Subprocess.start` failure (wrapping `on_done` in `pcall`), and re-check `Downloads.isQueued(id)` inside `go()`.
 - **Assessment: valid, both parts**, though "indefinitely" overstates it. Reproduced: after a failed start the remaining books stay queued, and tapping one says it's already downloading; the next download that does start picks the queue up again when it finishes. Two taps while Wi-Fi was connecting started the same book, to the same path, twice. By reading, the second would download everything again and then end in "A file with that name appeared meanwhile".
-- **Plan:** On a failed start, call `on_done` through `pcall` and go on to the next request, in a loop rather than by recursion. Check `isQueued` again inside `go()`. Tests: a failed start with several books queued, one whose `on_done` raises an error, and two taps while offline.
+- **Plan:** On a failed start, call `on_done` through `pcall` and go on to the next request, in a loop rather than by recursion. Check `isQueued` again inside `go()` before `notify("Downloading …")` so a duplicate queued callback exits silently without a second toast. Tests: a failed start with several books queued, one whose `on_done` raises an error, and two taps while offline.
 
 ### 10. File handle / flush error handling in `Http.download`, `Covers`, and SQLite
 - **Files:** `athenaeum.koplugin/athenaeum/catalog/http.lua` (L78–L90), `athenaeum.koplugin/athenaeum/catalog/covers.lua` (L109–L115, L159–L162), `athenaeum.koplugin/athenaeum/catalog/store.lua` (L126–L207)
@@ -138,7 +138,7 @@ Baseline checks (`scripts/test.sh`):
   - *Orphaned lead byte:* not valid. The next pattern removes the last word, and the stray byte with it; no broken text came out of the cases tried.
   - *Text without spaces:* valid, reproduced. 300 Chinese characters became just "…", and a title followed by Chinese text kept only the title.
   - *Labels:* valid by reading. KEPUB shows as EPUB and CBR as CBZ; the downloaded file itself gets the right extension. `application/octet-stream` shows as "STREAM".
-- **Plan:** Cut at a character boundary, then go back to a space only if there is one near the end. Take labels from `Downloads.extension(f)`, in upper case. Tests: Chinese, mixed and plain English summaries, and one label per supported format.
+- **Plan:** Cut at a character boundary (stripping any incomplete trailing UTF-8 sequence including its lead byte `[\192-\255]`, not reusing the old `gsub("[\128-\191]*$", "")` which only stayed valid because `%s*%S*$` deleted the last word), then go back to a space only if there is one near the end. Take labels from `Downloads.extension(f)`, in upper case. Tests: Chinese, mixed and plain English summaries, and one label per supported format.
 
 ### 13. E-reader performance: defeated lazy splitting, unbatched SQLite writes, UTF-8 `substr`
 - **Files:** `athenaeum.koplugin/athenaeum/zenos/virtual.lua` (L93), `athenaeum.koplugin/athenaeum/zenos/zenos_source.lua` (L115–L120), `athenaeum.koplugin/athenaeum/folder/matcher.lua` (L110–L136), `athenaeum.koplugin/athenaeum/catalog/store.lua` (L376–L391), `athenaeum.koplugin/athenaeum/library/metadata.lua` (L98–L101)
@@ -152,7 +152,7 @@ Baseline checks (`scripts/test.sh`):
   - *`markCoversStale(ids)`:* not valid. The only caller that passes ids passes one book.
   - *`substr`:* gives no wrong results. The byte length is never shorter than the character length, so the folder itself still matches, and only subfolders, which aren't used, can be missed. `directory = ?` is still worth having, as CoverBrowser has an index on it.
 - **Plan:** Low priority; time it on a device before and after.
-  - Use the raw text in `signature()` and `books()`, keeping the signature's value the same, or accept that ZenOS rebuilds its listing once after the update.
+  - Use the raw text in `signature()` and `books()`, keeping the signature's value the same (`raw:gsub("\n", "\31")` since `_authors` is `\n`-joined while `signature()` uses `\31`), or accept that ZenOS rebuilds its listing once after the update.
   - In `Matcher.scan`, read the files first and write the results in batches. Don't wrap the whole scan in one transaction: it reads and hashes books, which would repeat finding 6.
   - Use `directory = ?` in `metadata.lua`.
 
@@ -179,7 +179,7 @@ Baseline checks (`scripts/test.sh`):
   - **`top.time`: not worth a fix of its own.** It does raise an error with no time, but KOReader itself compares these times, so an entry without one isn't realistic. Add `or 0` when next editing the file. **`poweroff`/`reboot`: valid, minor.** Reproduced: with the cover set only for power off, the full-size cover isn't fetched and the thumbnail is used. **Plan:** check all three in `update()`; test each.
 - `athenaeum.koplugin/athenaeum/support/updatecore.lua` (L173–L181, L416–L439, L575):
   - `U.scheduleCheck` is not wrapped in `Guard.task`.
-    - **Valid, low.** An error in a scheduled function stops KOReader. **Plan:** wrap it where `main.lua` or the updater schedules it.
+    - **Valid, low.** An error in a scheduled function stops KOReader. **Plan:** wrap it with `Guard.task("jobs", …)` inside `U.scheduleCheck` (`updatecore.lua` already uses `Guard.task` in `inBackground`) or where `main.lua` schedules it.
   - `U.downloadAndInstall` writes `plugin.path .. ".new.zip"` in the subprocess, reads up to 4 MB into RAM in the parent, and `UpdateCore.install` writes the exact same `.new.zip` file to disk a second time.
     - **Valid but trivial.** The release zip is 112 KB, so 4 MB is only the limit. **Plan:** no change now; have `install` take a path if the updater is reworked.
   - `U.saveSettings` writes to `Settings.store()` without invalidating `Settings.all()`'s cached `merged` table (`support/settings.lua` L75–L87).
@@ -193,14 +193,14 @@ Baseline checks (`scripts/test.sh`):
 - `athenaeum.koplugin/athenaeum/folder/downloads.lua` (L45–L48): `Downloads.extension` doesn't strip `[?#].*$` from `format.href` before matching extension fallbacks.
   - **Valid, low.** It only matters when the MIME type is unknown too. **Plan:** strip `[?#].*$` first; test it.
 - `athenaeum.koplugin/athenaeum/library/metadata.lua` (L115–L121): Clearing a book's series or tags in the catalog doesn't clear CoverBrowser's cached `series`/`keywords` on downloaded copies (`want` is `nil`).
-  - **Valid, but clearing isn't the right fix.** Reproduced: the old series and tags stay. By design the order is the reader's own change, then the catalog, then the file's own value, so an empty catalog value should bring back the file's. **Plan:** when a value that came from the catalog goes away, delete that book's CoverBrowser record so it's read again from the file; test it.
+  - **Valid, but clearing isn't the right fix.** Reproduced: the old series and tags stay. By design the order is the reader's own change, then the catalog, then the file's own value, so an empty catalog value should bring back the file's. **Plan:** when a value that came from the catalog goes away, delete that book's CoverBrowser record so it's read again from the file; test it. **Caveat:** do not delete the CoverBrowser record statelessly whenever `have[key] ~= nil and catalog[key] == nil`, or a book whose EPUB has a series/tag that the catalog never had would be deleted and re-extracted on every `Library.load()`. Only invalidate when a catalog field actually transitions from non-empty to empty (e.g. detected during sync or tracked against the last applied catalog values).
 
 ---
 
 ## Found While Assessing
 
 ### 17. A moved catalog keeps syncing from the old address
-- **Status:** Fixed in 0.90.5, as planned. The other saved links (books, covers, downloads) needed no change: the full sync that follows a move rewrites them.
+- **Status:** Fixed in 0.90.5, as planned. The other saved links (books, covers, downloads) needed no change: the full sync that follows a move rewrites them. (`docs/DATABASE_SCHEMA.md` still needs updating to note that `meta.endpoints` now stores five lines instead of four.)
 - **Priority:** High.
 - **Files:** `athenaeum.koplugin/athenaeum/catalog/sync.lua` (`Sync:endpoints`), `athenaeum.koplugin/athenaeum/library.lua` (`Library.moveCatalog`)
 - **Issue:** `Sync:endpoints()` saves the catalog's full endpoint URLs in its database. When the server's address changes and the reader accepts the new one, `moveCatalog` keeps that database, and nothing clears the saved URLs. Reproduced: a full sync of a catalog moved to `https://new.test/opds` still asked `https://cwa.test/opds/…`. If the old address is gone, syncing fails; if it still answers, or now belongs to someone else, it is sent the login.
@@ -210,7 +210,7 @@ Baseline checks (`scripts/test.sh`):
 - **Priority:** Medium.
 - **File:** `athenaeum.koplugin/athenaeum/catalog/http.lua`
 - **Issue:** 0.90.4 stopped the login following a redirect to another origin, but the first request always carries it, wherever its URL points. Reproduced: a link to `https://other.test/cover.jpg` in a catalog at `https://books.test/opds` was requested with the login.
-- **Plan:** Send the login only when the URL's scheme, host and port match the catalog's, using the check already written for redirects. A server behind a reverse proxy may write links with another scheme or host, which would then be refused, so decide how to handle that first, for example by rewriting links with the same host to the catalog's scheme. Tests: same origin, another host, another port, and `http` links in an `https` catalog.
+- **Plan:** Send the login only when the URL's scheme, host and port match the catalog's, using the check already written for redirects (and reusing `refused(code, moved_to)` if another origin rejects the request). A server behind a reverse proxy may write links with another scheme or host, which would then be refused, so decide how to handle that first — note that silently rewriting same-host `http://` links to `https://` can still break non-standard ports (e.g. catalog on `:8443`, proxy emitting `http://host` on `:80` or an internal port), and Calibre-Web / CWA feeds emit relative `/opds/…` paths anyway, so strict origin matching is safer unless real-world proxies need rewriting. Tests: same origin, another host, another port, and `http` links in an `https` catalog.
 
 ---
 
@@ -223,5 +223,6 @@ Baseline checks (`scripts/test.sh`):
   - `USER_GUIDE.md` (L41–L42) still states that the cloud badge carries check/play/pause marks and that changing status requires downloading the book first, whereas `zenos/badge.lua` delegates status badges to ZenOS and `library/concordance.lua` (L190–L218) allows changing a cloud book's status from the details sheet.
   - `USER_GUIDE.md` (L51) mentions a *"Download EPUB / PDF…"* button rather than the `Download ›` format submenu (`library/menu.lua` L85–L97).
   - `athenaeum.koplugin/athenaeum/support/quickstartcore.lua` (L5) comment points to `athenaeum/support/quickstart.lua` instead of `athenaeum/library/quickstart.lua`.
-  - **Assessment:** All three valid.
-  - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
+  - `docs/DATABASE_SCHEMA.md` (L178) still describes `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
+  - **Assessment:** All four valid.
+  - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Update `meta.endpoints` in `docs/DATABASE_SCHEMA.md`. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
