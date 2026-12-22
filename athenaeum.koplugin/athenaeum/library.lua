@@ -714,6 +714,8 @@ function Library.download(id, opts)
     end
     local url = require("athenaeum/catalog/sync").resolve(server.url, format.href)
     local function go()
+        -- Tapped again while Wi-Fi was connecting: each tap ends up here.
+        if Downloads.isQueued(id) then return end
         local name = Library.downloadName(id, book, format.ext, folder)
         local path = folder .. "/" .. name
         notify(T(_("Downloading %1…"), book.title or name))

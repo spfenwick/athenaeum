@@ -314,3 +314,55 @@ do
     local attr = Downloads.finish(path, book)
     eq(attr.modification, 1600000000, "file dated when the book was added")
 end
+
+-- The download queue: one that can't be started doesn't hold up the others ------------------
+
+do
+    local Subprocess, UIManager = require("athenaeum/support/subprocess"), require("ui/uimanager")
+    local real = { start = Subprocess.start, collect = Subprocess.collect, schedule = UIManager.scheduleIn }
+    local startable, poll, done = {}, nil, {}
+    local attempts = 0
+    Subprocess.start = function()
+        attempts = attempts + 1
+        if startable[attempts] then return 1, 1 end
+        return nil, "no memory"
+    end
+    Subprocess.collect = function() return true, { path = "/x", size = 1 } end
+    UIManager.scheduleIn = function(_self, _s, fn) poll = fn end
+    local function queue(id, on_done)
+        Downloads.start{ server = {}, url = "u", path = "/" .. id, book = { id = id }, on_done = function(r)
+            table.insert(done, id .. (r.error and " failed" or " ok"))
+            if on_done then on_done() end
+        end }
+    end
+
+    startable = { [1] = true, [4] = true }
+    queue("a")
+    queue("b", function() error("simulated") end)
+    queue("c")
+    queue("d")
+    check(Downloads.isQueued("d") and #Downloads.queue == 3, "one runs, three wait")
+    poll()
+    eq(table.concat(done, ", "), "a ok, b failed, c failed", "failed starts reported, also after an error in on_done")
+    check(Downloads.job and Downloads.job.req.book.id == "d" and #Downloads.queue == 0, "the next that can start does")
+    poll()
+    eq(done[4], "d ok", "and finishes")
+    check(not Downloads.busy() and not Downloads.isQueued("b"), "nothing left waiting")
+
+    -- None can start: all reported, nothing stuck.
+    startable, attempts, done = { [1] = true }, 0, {}
+    queue("a") queue("b") queue("c")
+    poll()
+    check(#done == 3 and not Downloads.busy() and #Downloads.queue == 0, "none can start: queue emptied")
+
+    -- on_done queues another: it waits its turn, and none runs alongside.
+    startable, attempts, done = { true, true, true }, 0, {}
+    queue("a", function() queue("z") end)
+    queue("b")
+    poll()
+    eq(attempts, 2, "only one started")
+    eq(Downloads.job.req.book.id, "b", "in the order queued")
+    poll() poll()
+    eq(table.concat(done, ", "), "a ok, b ok, z ok", "all done")
+    Subprocess.start, Subprocess.collect, UIManager.scheduleIn = real.start, real.collect, real.schedule
+end

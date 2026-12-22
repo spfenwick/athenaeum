@@ -198,10 +198,8 @@ function Sync:full()
     local t_books = self.clock()
     local ok, perr = self:eachPage(e.all, function(feed)
         local res = self:timed("database", function()
-            store:begin()
-            local ok_tx, n = pcall(store.upsertBooks, store, feed.books, stamp)
-            if not ok_tx then store:rollback(); error(n) end
-            store:commit()
+            local n
+            store:exclusive(function() n = store:upsertBooks(feed.books, stamp) end)
             return n
         end)
         added = added + res
@@ -211,9 +209,8 @@ function Sync:full()
     -- A list with no books at all is more likely a login that expired, or
     -- a view without rights, than an emptied library: keep what's known.
     local deleted = seen == 0 and 0 or self:timed("database", function()
-        store:begin()
-        local n = store:deleteUnseen(stamp)
-        store:commit()
+        local n
+        store:exclusive(function() n = store:deleteUnseen(stamp) end)
         return n
     end)
     local books_ms = self.clock() - t_books
@@ -244,21 +241,21 @@ function Sync:syncSeries(series_url, stamp)
     if not ok then return nil, err end
     local in_series = 0
     for _i, s in ipairs(list) do
-        local position = 0
-        local url = Sync.resolve(series_url, s.href)
-        store:begin()
-        local okp, pages, perr = pcall(self.eachPage, self, url, function(feed)
-            self:timed("database", function()
-                for _j, b in ipairs(feed.books) do
-                    position = position + 1
-                    store:setSeries(b.uuid, s.title, position, stamp)
-                    in_series = in_series + 1
-                end
-            end)
+        -- Read whole before it's written: the database isn't locked during a
+        -- request, and a series is never left half updated.
+        local uuids = {}
+        local pages, perr = self:eachPage(Sync.resolve(series_url, s.href), function(feed)
+            for _j, b in ipairs(feed.books) do
+                if b.uuid then table.insert(uuids, b.uuid) end
+            end
         end)
-        if not okp then store:rollback(); error(pages) end
-        if not pages then store:rollback(); return nil, perr end
-        store:commit()
+        if not pages then return nil, perr end
+        if #uuids > 0 then
+            self:timed("database", store.exclusive, store, function()
+                for position, uuid in ipairs(uuids) do store:setSeries(uuid, s.title, position, stamp) end
+            end)
+            in_series = in_series + #uuids
+        end
     end
     store:clearSeriesNotSeen(stamp)
     return in_series
@@ -300,9 +297,7 @@ function Sync:quick()
             if store:has(b.uuid) then known = true else table.insert(fresh, b) end
         end
         if #fresh > 0 then
-            store:begin()
-            added = added + store:upsertBooks(fresh, stamp)
-            store:commit()
+            store:exclusive(function() added = added + store:upsertBooks(fresh, stamp) end)
         end
         return known or page >= 10
     end)

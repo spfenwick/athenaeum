@@ -626,6 +626,45 @@ do
 
 end
 
+-- The details sheet: its summary is cut between characters, and names the formats --------
+
+do
+    local Details = require("athenaeum/zenos/details")
+    local real_show, real_details, real_by_path = Details.show, Virtual.details, Virtual.by_path
+    local sheet, full
+    Details.show = function(o) sheet = o return {} end
+    Virtual.by_path = { ["/l/s"] = { id = "s", path = "/l/s", title = "S" } }
+    Virtual.details = function() return full end
+    local function summary(text)
+        full = { title = "S", summary = text }
+        Virtual.showDetails("/l/s")
+        return sheet.summary
+    end
+    local han = "\u{6F22}"
+    eq(summary("Short  and\nplain."), "Short and plain.", "short: whole")
+    eq(summary(han:rep(300)), han:rep(133) .. "…", "Chinese: kept, cut between characters")
+    eq(summary("Title " .. han:rep(300)), "Title " .. han:rep(131) .. "…", "a title, then Chinese: both kept")
+    for pad = 0, 4 do -- every place a four-byte character can be cut at
+        local s = summary(("a"):rep(pad) .. ("\u{1F4DA}"):rep(200))
+        eq(s, ("a"):rep(pad) .. ("\u{1F4DA}"):rep(math.floor((400 - pad) / 4)) .. "…", "four bytes, after " .. pad)
+    end
+    eq(summary(("word "):rep(100)), ("word "):rep(79) .. "word…", "English: ends after a word")
+    eq(summary(("a"):rep(390) .. " " .. ("b"):rep(50)), ("a"):rep(390) .. "…", "not inside one")
+    eq(summary(("a"):rep(400)), ("a"):rep(400), "exactly as long as allowed: whole")
+    eq(summary(nil), nil, "no summary")
+
+    full = { title = "S", formats = {} }
+    for _i, t in ipairs({ "epub+zip", "kepub+zip", "pdf", "vnd.comicbook+zip", "vnd.comicbook-rar", "x-mobi8-ebook",
+        "x-mobipocket-ebook" }) do
+        table.insert(full.formats, { type = "application/" .. t, href = "/x" })
+    end
+    table.insert(full.formats, { type = "application/octet-stream", href = "/opds/download/7/fb2/" })
+    table.insert(full.formats, { type = "application/octet-stream", href = "/x" })
+    Virtual.showDetails("/l/s")
+    eq(sheet.facts, "EPUB, KEPUB, PDF, CBZ, CBR, AZW3, MOBI, FB2", "formats by the names their files get")
+    Details.show, Virtual.details, Virtual.by_path = real_show, real_details, real_by_path
+end
+
 -- The listing hook: only "Rebuilding library…" (ZenOS lists the books) ----------
 
 do

@@ -250,6 +250,55 @@ do
     again:close()
 end
 
+-- The database isn't locked during any request: another connection (the UI, a
+-- cover download) can write. A series is written whole, or not at all.
+for _i, wal in ipairs({ true, false }) do
+    local books = makeBooks(5)
+    for i, b in ipairs(books) do b.series, b.series_index = "Saga", i end
+    local server = Server.new(books, 2)
+    local path = TMP .. "/db/lock" .. (wal and "wal" or "") .. ".sqlite3"
+    local store, other = Store.open(path, wal), Store.open(path, wal)
+    other.conn:set_busy_timeout(0)
+    local refused = {}
+    local function sync(now)
+        return Sync.new{ store = store, root = ORIGIN .. "/", now = function() return now end, fetch = function(url)
+            local ok = pcall(other.exclusive, other, function() other:setMeta("other", url) end)
+            if not ok then table.insert(refused, url) end
+            return server:handle(url)
+        end }
+    end
+    local name = wal and " (WAL)" or " (TRUNCATE)"
+    local r = sync(1000):full()
+    check(r and r.in_series == 5, "series of three pages synced" .. name)
+    eq(table.concat(refused, " "), "", "full sync: no request with the database locked" .. name)
+    eq(store:getBook(books[5].uuid).series_index, 5, "position across pages" .. name)
+
+    table.insert(books, makeBooks(6)[6])
+    check(sync(1500):quick().added == 1 and #refused == 0, "quick sync: nor there" .. name)
+
+    -- The series' second page fails: nothing of its new order is stored.
+    for i = 1, 5 do books[i].series_index = 6 - i end
+    server.fail["/opds/series/1?offset=2"] = true
+    check(sync(2000):full() == nil, "a series page fails: an error" .. name)
+    eq(store:getBook(books[5].uuid).series_index, 5, "the series as it was" .. name)
+    server.fail = {}
+
+    -- Writing fails part-way: undone, and the store still works.
+    local real, calls = store.setSeries, 0
+    store.setSeries = function(...)
+        calls = calls + 1
+        if calls == 3 then error("simulated") end
+        return real(...)
+    end
+    check(not pcall(function() return sync(3000):full() end), "a write that fails: an error" .. name)
+    store.setSeries = nil
+    eq(store:getBook(books[5].uuid).series_index, 5, "undone" .. name)
+    check(sync(4000):full(), "synced again" .. name)
+    eq(store:getBook(books[5].uuid).series_index, 1, "the new order" .. name)
+    other:close()
+    store:close()
+end
+
 -- A catalog whose address changed: its store is kept, but only the new
 -- address is asked, also when the endpoints were saved by 0.90.4 (no root).
 do

@@ -373,6 +373,26 @@ local function cancelZenOSOpeningBanner()
     if type(cancel) == "function" then pcall(cancel) end
 end
 
+-- The start of text, at most max bytes: cut between characters, and after a
+-- word unless the last space is far back (Chinese and Japanese have none).
+local MAX_WORD = 60
+local function shorten(text, max)
+    if #text <= max then return text end
+    local cut = max
+    -- A continuation byte after the cut: it's inside a character (of up to 4).
+    for _i = 1, 3 do
+        local after = text:byte(cut + 1)
+        if after < 128 or after > 191 then break end
+        cut = cut - 1
+    end
+    local short = text:sub(1, cut)
+    if text:sub(cut + 1, cut + 1) ~= " " then
+        local space = short:match("^.*() ")
+        if space and cut - space <= MAX_WORD then short = short:sub(1, space - 1) end
+    end
+    return (short:gsub("%s+$", "")) .. "…"
+end
+
 --- opts.extra_rows: optional function(close) -> more button rows, shown
 -- after the book's own (e.g. "Remove from history" from a history list).
 function Virtual.showDetails(path, opts)
@@ -395,19 +415,11 @@ function Virtual.showDetails(path, opts)
     if full.pages then table.insert(facts, string.format(_("%d pages"), full.pages)) end
     local kinds = {}
     for _i, f in ipairs(full.formats or {}) do
-        local kind = (f.type or ""):match("epub") and "EPUB" or (f.type or ""):match("pdf") and "PDF"
-            or (f.type or ""):match("comicbook") and "CBZ" or (f.type or ""):match("mobi") and "MOBI"
-            or (f.type or ""):match("([%w]+)$")
+        local kind = require("athenaeum/folder/downloads").extension(f)
         if kind then table.insert(kinds, kind:upper()) end
     end
     if #kinds > 0 then table.insert(facts, table.concat(kinds, ", ")) end
-    local summary
-    if full.summary then
-        summary = full.summary:gsub("%s+", " ")
-        if #summary > 400 then
-            summary = summary:sub(1, 400):gsub("[\128-\191]*$", ""):gsub("%s*%S*$", "") .. "…"
-        end
-    end
+    local summary = full.summary and shorten((full.summary:gsub("%s+", " ")), 400)
     local dialog
     local function close() UIManager:close(dialog) end
     local buttons = Virtual.detailsButtons and Virtual.detailsButtons(book.id, full, close)

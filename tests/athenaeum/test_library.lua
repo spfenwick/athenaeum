@@ -452,6 +452,34 @@ do
     Virtual.setCatalog(nil, {})
 end
 
+-- Download tapped twice while Wi-Fi connects: downloaded once.
+do
+    local Library = require("athenaeum/library")
+    local Downloads, NetworkMgr = T.Downloads, require("ui/network/manager")
+    local real = { server = Library.server, folder = Library.folder, details = Library.bookDetails,
+        notify = Library.notify, start = Downloads.start, queued = Downloads.isQueued, run = NetworkMgr.runWhenConnected }
+    local waiting, started = {}, {}
+    NetworkMgr.runWhenConnected = function(_self, fn) table.insert(waiting, fn) end
+    Library.server = function() return { url = "https://h.test/opds" } end
+    Library.folder = function() return TMP end
+    Library.bookDetails = function(id)
+        return { id = id, title = "Tapped", formats = {{ type = "application/epub+zip", href = "/d" }} }
+    end
+    Downloads.start = function(req) table.insert(started, req.book.id) end
+    Downloads.isQueued = function(id)
+        for _i, s in ipairs(started) do if s == id then return true end end
+        return false
+    end
+    Library.download("t1")
+    Library.download("t1")
+    Library.download("t2")
+    eq(#waiting, 3, "waiting for Wi-Fi")
+    for _i, fn in ipairs(waiting) do fn() end
+    eq(table.concat(started, " "), "t1 t2", "each book downloaded once")
+    Library.server, Library.folder, Library.bookDetails, Library.notify = real.server, real.folder, real.details, real.notify
+    Downloads.start, Downloads.isQueued, NetworkMgr.runWhenConnected = real.start, real.queued, real.run
+end
+
 -- Concordance: what it's told, and the state it gives back -------------------------------------
 
 do

@@ -153,7 +153,7 @@ function Downloads.isQueued(id)
     return false
 end
 
-local start
+local startNext
 local poll
 
 local function pollDownload()
@@ -169,13 +169,13 @@ local function pollDownload()
     Downloads.job = nil
     local ok, err = pcall(job.req.on_done, result)
     if not ok then logger.warn("Athenaeum: after download:", err) end
-    local next_req = table.remove(Downloads.queue, 1)
-    if next_req then start(next_req) end
+    startNext()
 end
 
 poll = function() return require("athenaeum/support/guard").call("jobs", pollDownload) end
 
-start = function(req)
+-- Starts req; if it can't be, tells it so.
+local function start(req)
     local server, url, path = req.server, req.url, req.path
     local pid, fd = require("athenaeum/support/subprocess").start(function()
         local Http = require("athenaeum/catalog/http")
@@ -185,21 +185,26 @@ start = function(req)
         return res or { error = err }
     end)
     if not pid then
-        req.on_done({ error = "can't start the download: " .. tostring(fd) })
+        local ok, err = pcall(req.on_done, { error = "can't start the download: " .. tostring(fd) })
+        if not ok then logger.warn("Athenaeum: after a download that didn't start:", err) end
         return
     end
     Downloads.job = { pid = pid, fd = fd, req = req, t0 = require("athenaeum/support/timing").start() }
     require("ui/uimanager"):scheduleIn(0.5, poll)
 end
 
+-- Starts the first queued download that can be, unless one is running.
+startNext = function()
+    while not Downloads.job and #Downloads.queue > 0 do
+        start(table.remove(Downloads.queue, 1))
+    end
+end
+
 --- Queues a download. req: { server, url, path, book, on_done(result) }
 -- where result is { path, size, ms } or { error, ms }.
 function Downloads.start(req)
-    if Downloads.job then
-        table.insert(Downloads.queue, req)
-    else
-        start(req)
-    end
+    table.insert(Downloads.queue, req)
+    startNext()
 end
 
 return Downloads

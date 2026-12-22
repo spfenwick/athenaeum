@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-22 at commit `5a1b6920` (`v0.90.3`).
 
-Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5 and finding 18 after it; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
+Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests and documentation notes were assessed on 2026-12-22 against 0.90.4: each has an **Assessment** and a **Plan** (or the reason for no change). Findings 17 and 18 were found while doing so. Finding 17 was fixed in 0.90.5, and findings 6, 9, 12 and 18 in 0.90.6; the other plans haven't been carried out yet. Line numbers in the original findings refer to 0.90.3.
 
 "Reproduced" means shown by a throwaway test in the KOReader emulator on a PC; "by reading" means the code was read but the case wasn't run. Nothing was run on an e-reader.
 
@@ -11,10 +11,10 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | # | Finding | Verdict | Planned change |
 |---|---|---|---|
 | 17 | Moved catalog syncs from the old address (new) | Valid | **Fixed** in 0.90.5 |
-| 18 | Login sent to links on another host (new) | Valid | **Fixed** after 0.90.5 |
-| 9 | Download queue | Valid | Continue after a failed start; check again once online |
-| 6 | Write lock held during HTTP | Valid | Fetch a whole series, then write it |
-| 12 | Summary truncation, format labels | Partly valid | Cut on a character; use `Downloads.extension` |
+| 18 | Login sent to links on another host (new) | Valid | **Fixed** in 0.90.6 |
+| 9 | Download queue | Valid | **Fixed** in 0.90.6 |
+| 6 | Write lock held during HTTP | Valid | **Fixed** in 0.90.6 |
+| 12 | Summary truncation, format labels | Partly valid | **Fixed** in 0.90.6 |
 | 14 | One bug turns everything off | Valid (design choice) | Contain errors in the details sheet and status |
 | 8 | `sleep` missing from Guard's lists | Half valid (status text only) | One shared feature list |
 | 11 | Symlinked library folder | Valid, wider than described | Real paths, in two steps |
@@ -25,7 +25,7 @@ Findings 1–5 were fixed in 0.90.4 (`b9aeeff`). Findings 6–16 and the tests a
 | 16 | Minor edge cases | Mixed, see each | See each |
 | – | Tests, CI, documentation | Valid | Fix the guide first |
 
-Suggested order: 9, 6 and 12 (visible faults), then 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
+Suggested order: 14, 8 and 11, then the rest. The documentation fixes can go in at any time.
 
 ## Overall Assessment
 
@@ -84,6 +84,7 @@ Baseline checks (`scripts/test.sh`):
 ## Medium Priority
 
 ### 6. SQLite write transaction held across HTTP requests in `Sync:syncSeries`
+- **Status:** Fixed in 0.90.6, as planned. Every write in a sync now uses `Store:exclusive`, the book pages too: they read before writing, which SQLite can refuse without waiting if another process has written in between.
 - **File:** `athenaeum.koplugin/athenaeum/catalog/sync.lua` (L244–L256, L209–L212, L298–L300)
 - **Issue:** `store:begin()` wraps `self:eachPage(url, ...)` for an entire series. After page 1 runs `store:setSeries`, the SQLite write lock stays held across subsequent Wi-Fi HTTP requests, risking `SQLITE_BUSY` failures in UI writes and cover downloads after the 5 s busy timeout. Also, write transactions in `Sync:quick` (L298–L300) and `Sync:full`'s `deleteUnseen` (L209–L212) lack `pcall` + `store:rollback()`.
 - **Fix:** Scope `store:begin()`/`store:commit()` per page inside the `eachPage` callback (matching `Sync:full`'s book upsert loop), and wrap all write transactions in `pcall` with rollback on error.
@@ -105,6 +106,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** One ordered feature list in `guard.lua`, used by both the cascade and `statusText`, so a new feature can't be left out of either. Test the status text for every feature in it.
 
 ### 9. Download queue stalls on fork failure; duplicate queuing while Wi-Fi connects
+- **Status:** Fixed in 0.90.6, as planned. Also, a download queued by another's `on_done` now waits its turn: it used to start at once, and the next in the queue started alongside it.
 - **Files:** `athenaeum.koplugin/athenaeum/folder/downloads.lua` (L172–L193), `athenaeum.koplugin/athenaeum/library.lua` (L657–L673)
 - **Issue:** When `pollDownload()` pops `next_req` and `Subprocess.start` fails (`not pid`), `start()` calls `req.on_done` (without `pcall`) and returns without draining the remaining items in `Downloads.queue`, stranding them indefinitely. In `Library.download`, `Downloads.isQueued(id)` is checked before `NetworkMgr:runWhenConnected(go)`, so tapping Download twice while Wi-Fi is connecting queues duplicate downloads.
 - **Fix:** Drain subsequent queued requests on `Subprocess.start` failure (wrapping `on_done` in `pcall`), and re-check `Downloads.isQueued(id)` inside `go()`.
@@ -129,6 +131,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Two steps. First use `libraryPath()` in the hook, as suggested, with a test using a symlinked folder. Then check in the emulator whether cloud books appear in a symlinked folder; if not, resolve the folder once in `Library.folder()`. That changes the paths already saved for local files and history, so it needs a migration, and shouldn't be done without that check.
 
 ### 12. Details sheet UTF-8 summary truncation bug & KEPUB/CBR mislabeling
+- **Status:** Fixed in 0.90.6, as planned. A format of unknown type, which can't be downloaded, is no longer listed.
 - **File:** `athenaeum.koplugin/athenaeum/zenos/virtual.lua` (L397–L410)
 - **Issues:**
   - L408 (`summary:sub(1, 400):gsub("[\128-\191]*$", ""):gsub("%s*%S*$", "") .. "…"`): stripping only continuation bytes leaves an orphaned UTF-8 lead byte if byte 400 cuts a multi-byte character; for summaries without ASCII spaces (e.g. CJK), `gsub("%s*%S*$", "")` deletes the entire summary, leaving only `"…"`.
@@ -207,7 +210,7 @@ Baseline checks (`scripts/test.sh`):
 - **Plan:** Save the catalog's root address with the endpoints and look them up again whenever it differs. This also repairs catalogs that have already been moved, which clearing them in `moveCatalog` alone would not. Check whether other saved links (covers, downloads, series) are absolute and need the same. Tests: a sync after a move only asks the new address, and a database saved by 0.90.4 is repaired.
 
 ### 18. The login is sent to links on another host
-- **Status:** Fixed after 0.90.5. The login is only sent to the catalog's own scheme, host and port. The one exception to strict matching: an `http` link to the host of an `https` catalog, whatever its port, is asked for at the catalog's own scheme, host **and port**, with the login. That covers the ports mentioned in the plan (a catalog on `:8443` whose proxy writes `http://host/…`, or an internal port), and the login still only goes to the catalog's address. `https` links to another port on the host count as another server. Redirects follow the same rule: one to `http` on the catalog's own host is asked for at the catalog's address, and any other from `https` to `http` is still refused.
+- **Status:** Fixed in 0.90.6. The login is only sent to the catalog's own scheme, host and port. The one exception to strict matching: an `http` link to the host of an `https` catalog, whatever its port, is asked for at the catalog's own scheme, host **and port**, with the login. That covers the ports mentioned in the plan (a catalog on `:8443` whose proxy writes `http://host/…`, or an internal port), and the login still only goes to the catalog's address. `https` links to another port on the host count as another server. Redirects follow the same rule: one to `http` on the catalog's own host is asked for at the catalog's address, and any other from `https` to `http` is still refused.
 - **Priority:** Medium.
 - **File:** `athenaeum.koplugin/athenaeum/catalog/http.lua`
 - **Issue:** 0.90.4 stopped the login following a redirect to another origin, but the first request always carries it, wherever its URL points. Reproduced: a link to `https://other.test/cover.jpg` in a catalog at `https://books.test/opds` was requested with the login.
@@ -224,6 +227,6 @@ Baseline checks (`scripts/test.sh`):
   - `USER_GUIDE.md` (L41–L42) still states that the cloud badge carries check/play/pause marks and that changing status requires downloading the book first, whereas `zenos/badge.lua` delegates status badges to ZenOS and `library/concordance.lua` (L190–L218) allows changing a cloud book's status from the details sheet.
   - `USER_GUIDE.md` (L51) mentions a *"Download EPUB / PDF…"* button rather than the `Download ›` format submenu (`library/menu.lua` L85–L97).
   - `athenaeum.koplugin/athenaeum/support/quickstartcore.lua` (L5) comment points to `athenaeum/support/quickstart.lua` instead of `athenaeum/library/quickstart.lua`.
-  - (Fixed after 0.90.5.) `docs/DATABASE_SCHEMA.md` (L178) still described `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
+  - (Fixed in 0.90.6.) `docs/DATABASE_SCHEMA.md` (L178) still described `meta.endpoints` as four lines rather than five (after 0.90.5 added the root URL).
   - **Assessment:** All four valid.
   - **Plan:** Rewrite those lines of the guide to match the current badge, the details sheet's "Read status" row (with Concordance) and the `Download ›` menu. Correct the comment in `quickstartcore.lua` here and in Concordance together, as `scripts/test.sh` requires the two files to be identical.
