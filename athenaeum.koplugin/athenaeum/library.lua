@@ -275,10 +275,6 @@ function Library.moveCatalog(old, new)
     return renameAll(moves)
 end
 
-local function openStore(server)
-    return Store.open(Library.dbPath(server), Device:canUseWAL())
-end
-
 -- Runs fn(store) with a catalog's database, closed even when fn fails.
 local function withStore(server, fn)
     return Store.with(Library.dbPath(server), Device:canUseWAL(), fn)
@@ -322,9 +318,6 @@ function Library.loadShowingProgress(touchmenu_instance)
     end)
 end
 
--- path -> catalog ID for the library's files of catalog books (matched files
--- and second copies), built when first needed from the matches it names;
--- nil after they change in place (unmatch, restoreMatched).
 -- Lookups over the loaded catalog, built when first needed and again
 -- once Library.catalog, matched or copies is a new table (each load makes
 -- new ones). unmatch() and restoreMatched() change matched in place, so
@@ -646,7 +639,7 @@ end
 function Library.restoreMatched(changed)
     local any = false
     for path, id in pairs(changed) do
-        if require("libs/libkoreader-lfs").attributes(path, "mode") == "file" then
+        if lfs.attributes(path, "mode") == "file" then
             Library.matched[id] = path
             Library.on_device[path] = true
             any = true
@@ -663,7 +656,7 @@ function Library.pathForUuids(uuids)
 end
 
 -- For the other files.
-Library.openStore, Library.withStore, Library.showCatalog = openStore, withStore, showCatalog
+Library.withStore, Library.showCatalog = withStore, showCatalog
 Library.catalogIdForFile, Library.loadKey = catalogIdForFile, loadKey
 
 function Library.installHistory()
@@ -787,7 +780,7 @@ function Library.downloadName(id, book, ext, folder)
         local suffix = Downloads.suffix(ext)
         if named.file_ext and named.file_ext:lower() == suffix then suffix = named.file_ext end
         local name = Names.join(named.file_stem, suffix)
-        if not require("libs/libkoreader-lfs").attributes(folder .. "/" .. name) then return name end
+        if not lfs.attributes(folder .. "/" .. name) then return name end
     end
     return Downloads.fileName(book, ext, folder)
 end

@@ -9,7 +9,6 @@ from disk.
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 from pathlib import Path
@@ -17,50 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
 
-FORMA = {"EMULATE_READER_W": "1440", "EMULATE_READER_H": "1920", "EMULATE_READER_DPI": "300"}
-
-EXTRA = """
-    if kind == "athenaeum_timings" then
-        local Timing = package.loaded["athenaeum/support/timing"]
-        local text = Timing.text()
-        if params.show then
-            UIManager:show(require("ui/widget/textviewer"):new{
-                title = "Athenaeum timings", text = text, monospace_font = false })
-        end
-        return { ok = true, text = text }
-    end
-    if kind == "athenaeum_visible" then
-        local Virtual = package.loaded["athenaeum/zenos/virtual"]
-        local Covers = package.loaded["athenaeum/catalog/covers"]
-        local Library = package.loaded["athenaeum/library"]
-        local FileManager = require("apps/filemanager/filemanager")
-        local fc = FileManager.instance and FileManager.instance.file_chooser
-        local items, seen = {}, {}
-        local function walk(w, depth)
-            if type(w) ~= "table" or seen[w] or depth > 40 then return end
-            seen[w] = true
-            local e = w.entry
-            if type(e) == "table" and e.path and type(w.dimen) == "table" and w.dimen.x then
-                local b = Virtual.by_path[e.path]
-                -- A downloaded cover is in cover_file (b.cover is false when
-                -- it couldn't be decoded).
-                items[#items + 1] = { path = e.path, virtual = b ~= nil,
-                    cover = b and b.cover_file ~= nil and b.cover ~= false or false,
-                    failed = b and b.cover_failed ~= nil or false }
-            end
-            for _i, c in ipairs(w) do walk(c, depth + 1) end
-        end
-        if fc then walk(fc.item_group or fc, 0) end
-        local job = Library.job
-        return { ok = true, page = fc and fc.page, items = items, covers_busy = Covers.busy(),
-            library_job = job and job.mode or false, stats = Library.stats,
-            last_result = Library.last_result, lua_kb = math.floor(collectgarbage("count")) }
-    end
-"""
-
 
 def main() -> int:
-    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA)
+    args, zd, fx = harness.setup()
 
     s = harness.Session(args, zd, fx, "covers")
     report: dict = {}
@@ -95,7 +53,7 @@ def main() -> int:
 
     try:
         harness.write_server_settings(s, harness.server_from_env())
-        s.start(initialize_settings=False, env_overrides=FORMA)
+        s.start(initialize_settings=False, env_overrides=harness.FORMA)
 
         started = time.monotonic()
         def synced():
@@ -140,7 +98,7 @@ def main() -> int:
         report["quit"] = s.quit()
 
         # Restart: covers come from disk.
-        s.start(env_overrides=FORMA)
+        s.start(env_overrides=harness.FORMA)
         time.sleep(2)
         s.cmd("set_library_display_mode", mode="mosaic_image")
         report["restart_page1"] = wait_covers("covers after restart", 30)
@@ -159,11 +117,7 @@ def main() -> int:
         "prefetch_finished": "error" not in report.get("prefetch", {"error": "not reached"}),
         "covers_from_disk_after_restart": report.get("restart_page1", {}).get("done") is True,
     }
-    report["checks"] = checks
-    report["all_passed"] = all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks)
 
 
 if __name__ == "__main__":

@@ -28,11 +28,6 @@ do
 end
 Timing.clock = clock
 
---- Packs return values keeping nils ({ fn() } loses values after a nil).
-function Timing.pack(...)
-    return { n = select("#", ...), ... }
-end
-
 function Timing.start()
     return clock()
 end
@@ -111,27 +106,6 @@ function Timing.text()
     table.insert(lines, "")
     table.insert(lines, "Since " .. os.date("%H:%M", Timing.started) .. ". Also in crash.log (\"Athenaeum timing\").")
     return table.concat(lines, "\n")
-end
-
---- Collects timings in a subprocess, to send back with its result.
-function Timing.collector()
-    local c = { timings = {} }
-    function c.add(name, ms, note)
-        local t = c.timings[name]
-        if t then
-            t.ms = t.ms + ms
-            t.note = note or t.note
-        else
-            c.timings[name] = { ms = ms, note = note }
-        end
-    end
-    function c.measure(name, fn, ...)
-        local t0 = clock()
-        local results = Timing.pack(fn(...))
-        c.add(name, clock() - t0)
-        return unpack(results, 1, results.n)
-    end
-    return c
 end
 
 return Timing

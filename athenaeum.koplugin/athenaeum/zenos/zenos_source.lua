@@ -240,8 +240,6 @@ function ZenSource.homeOnTop()
     return ok and top == true
 end
 
---- This device's reading history changed (an entry was removed): ZenOS's
--- Home reads it again and forgets what it cached for these paths.
 -- Calls BookSources[name](...) if ZenOS has it; an error is only logged.
 local function notifyZen(name, ...)
     local BookSources = bookSources()
@@ -250,6 +248,8 @@ local function notifyZen(name, ...)
     if not ok then logger.warn("Athenaeum: ZenOS book sources " .. name .. "():", err) end
 end
 
+--- This device's reading history changed (an entry was removed): ZenOS's
+-- Home reads it again and forgets what it cached for these paths.
 function ZenSource.historyChanged(paths)
     notifyZen("historyChanged", paths)
 end
@@ -264,9 +264,7 @@ end
 --- Which books get a badge, or which badge, changed (a badge setting):
 -- ZenOS repaints its covers (and redraws the file browser when it lists
 -- cloud books). ZenOS reads badges with the statuses.
-function ZenSource.badgesChanged()
-    if ZenSource.registered then notifyZen("statusChanged") end
-end
+ZenSource.badgesChanged = ZenSource.statesChanged
 
 --- Tells ZenOS the cloud books changed; with paths, also that their covers,
 -- metadata or files did (ZenOS drops its cached covers and Home's details

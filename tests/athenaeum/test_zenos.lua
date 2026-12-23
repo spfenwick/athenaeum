@@ -1132,12 +1132,9 @@ do
     do
         local ffiutil = require("ffi/util")
         local UIManager = require("ui/uimanager")
-        local real = { ffiutil.isSubProcessDone, ffiutil.readAllFromFD, ffiutil.runInSubProcess,
+        local real = { ffiutil.runInSubProcess,
             UIManager.scheduleIn, Covers.on_arrived, Covers.config, Virtual.covers_dir }
-        ffiutil.isSubProcessDone = function() return true end
-        ffiutil.readAllFromFD = function()
-            return require("dump")({ results = { a = { file = "a/a.webp", w = 10, h = 15 } } })
-        end
+        local result = { results = { a = { file = "a/a.webp", w = 10, h = 15 } } }
         ffiutil.runInSubProcess = function() return nil, "no fork" end
         UIManager.scheduleIn = function() end
         Covers.config, Virtual.covers_dir = { dir = "/covers" }, "/covers"
@@ -1145,16 +1142,16 @@ do
         local queued = { id = "b", path = "/lib/B.epub" }
         local reported
         Covers.on_arrived = function(books) reported = books end
-        Covers.job = { pid = 1, fd = 1, books = { done }, started = require("athenaeum/support/timing").start() }
-        Covers.pending, Covers.pending_count = { b = queued }, 1
-        Covers.poll()
+        Covers.job = { books = { done }, started = require("athenaeum/support/timing").start() }
+        Covers.pending = { b = queued }
+        Covers._jobDone(Covers.job, result)
         check(reported and #reported == 2 and reported[1] == done and reported[2] == queued,
             "unstarted batch reported with the finished one")
         check(Virtual.coverPath(done) == "/covers/a/a.webp" and queued.cover_retry_at ~= nil and not Covers.busy(),
             "finished cover kept, queued one retried soon, not busy")
-        ffiutil.isSubProcessDone, ffiutil.readAllFromFD, ffiutil.runInSubProcess = real[1], real[2], real[3]
-        UIManager.scheduleIn, Covers.on_arrived, Covers.config, Virtual.covers_dir = real[4], real[5], real[6], real[7]
-        Covers.pending, Covers.pending_count = {}, 0
+        ffiutil.runInSubProcess = real[1]
+        UIManager.scheduleIn, Covers.on_arrived, Covers.config, Virtual.covers_dir = real[2], real[3], real[4], real[5]
+        Covers.pending = {}
     end
 
     -- A book asked for again while its download runs isn't queued again:
@@ -1164,14 +1161,14 @@ do
         Covers.canFetch = function() return true end
         local running = { id = "r", cover_href = "/cover/r" }
         local other = { id = "o", cover_href = "/cover/o" }
-        Covers.job = { pid = 1, fd = 1, books = { running }, ids = { r = true } }
-        Covers.pending, Covers.pending_count = {}, 0
+        Covers.job = { books = { running }, ids = { r = true } }
+        Covers.pending = {}
         check(Covers.request({ running, other }) == true, "asked while busy: will be fetched")
-        check(Covers.pending.r == nil and Covers.pending.o == other and Covers.pending_count == 1,
+        check(Covers.pending.r == nil and Covers.pending.o == other,
             "only the book not being downloaded is queued")
         Covers.request({ running, other })
-        eq(Covers.pending_count, 1, "asked again: still queued once")
-        Covers.job, Covers.pending, Covers.pending_count = nil, {}, 0
+        check(Covers.pending.r == nil and Covers.pending.o == other, "asked again: still queued once")
+        Covers.job, Covers.pending = nil, {}
         Covers.config, Covers.canFetch = real_config, real_canFetch
     end
 
@@ -1180,12 +1177,9 @@ do
     do
         local ffiutil = require("ffi/util")
         local UIManager = require("ui/uimanager")
-        local real = { ffiutil.isSubProcessDone, ffiutil.readAllFromFD, ffiutil.runInSubProcess,
+        local real = { ffiutil.runInSubProcess,
             UIManager.scheduleIn, Covers.on_arrived, Covers.current }
-        ffiutil.isSubProcessDone = function() return true end
-        ffiutil.readAllFromFD = function()
-            return require("dump")({ results = { a = { file = "a/a.webp", w = 10, h = 15 } } })
-        end
+        local result = { results = { a = { file = "a/a.webp", w = 10, h = 15 } } }
         local started
         ffiutil.runInSubProcess = function() started = true; return nil, "no fork" end
         UIManager.scheduleIn = function() end
@@ -1196,16 +1190,16 @@ do
         Covers.current = function(book) return live[book.id] end
         local reported
         Covers.on_arrived = function(books) reported = books end
-        Covers.job = { pid = 1, fd = 1, books = { old_a }, ids = { a = true },
+        Covers.job = { books = { old_a }, ids = { a = true },
             started = require("athenaeum/support/timing").start() }
-        Covers.pending, Covers.pending_count = { b = old_b }, 1
-        Covers.poll()
+        Covers.pending = { b = old_b }
+        Covers._jobDone(Covers.job, result)
         check(new_a.cover_file == "a/a.webp" and old_a.cover_file == "a/a.webp", "result on the reloaded table too")
         check(reported and #reported == 1 and reported[1] == new_a, "the reloaded table reported")
         check(not started, "a queued book whose reloaded table has its cover isn't downloaded")
-        ffiutil.isSubProcessDone, ffiutil.readAllFromFD, ffiutil.runInSubProcess = real[1], real[2], real[3]
-        UIManager.scheduleIn, Covers.on_arrived, Covers.current = real[4], real[5], real[6]
-        Covers.pending, Covers.pending_count = {}, 0
+        ffiutil.runInSubProcess = real[1]
+        UIManager.scheduleIn, Covers.on_arrived, Covers.current = real[2], real[3], real[4]
+        Covers.pending = {}
     end
 
     -- ZenOS's tag groups are left alone.

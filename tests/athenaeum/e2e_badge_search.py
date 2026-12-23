@@ -20,8 +20,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import e2e_covers  # noqa: E402
-import e2e_download  # noqa: E402
 import harness  # noqa: E402
 
 EXTRA = """
@@ -44,58 +42,11 @@ EXTRA = """
         return { ok = true, on_device = n, this = Library.on_device[params.path] == true,
             enabled = Badge.downloaded_enabled, kind = Badge.kind(params.path) or false }
     end
-    if kind == "cl_search" then
-        local FileManager = require("apps/filemanager/filemanager")
-        local fm = FileManager.instance
-        local fs = fm.filesearcher
-        local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
-        if fs.booklist_menu then fs.booklist_menu.close_callback() end
-        -- ZenOS's search, which adds the library sources' books (as its
-        -- search dialog sets it up: see e2e_search.py).
-        local cfg = require("config/manager").get()
-        cfg.features.search = true
-        fs._zen_search_paths = { params.path }
-        FileSearcher.search_string = params.query
-        FileSearcher.search_path = params.path
-        FileSearcher.search_hash = nil
-        fs.include_subfolders = true
-        fs.case_sensitive = false
-        fs.use_patterns = false
-        fs.include_metadata = true
-        require("ui/trapper"):wrap(function() fs:doSearch() end)
-        return { ok = true }
-    end
-    if kind == "cl_search_results" then
-        local fs = require("apps/filemanager/filemanager").instance.filesearcher
-        local menu = fs.booklist_menu
-        local Virtual = package.loaded["athenaeum/zenos/virtual"]
-        local out = {}
-        if menu then
-            for _i, item in ipairs(menu.item_table or {}) do
-                table.insert(out, { path = item.path, cloud = Virtual.isVirtual(item.path) })
-            end
-        end
-        local top = UIManager._window_stack[#UIManager._window_stack]
-        local w = top and top.widget
-        return { ok = true, open = menu ~= nil, items = out,
-            top_text = w and (w.text or (w[1] and w[1].text)) or false }
-    end
-    if kind == "cl_search_tap" then
-        local fs = require("apps/filemanager/filemanager").instance.filesearcher
-        local menu = fs.booklist_menu
-        for _i, item in ipairs(menu.item_table) do
-            if item.path == params.path then
-                menu:onMenuSelect(item)
-                return { ok = true }
-            end
-        end
-        return { ok = false }
-    end
 """
 
 
 def main() -> int:
-    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, e2e_covers.EXTRA, e2e_download.EXTRA, EXTRA, catalog=True)
+    args, zd, fx = harness.setup(EXTRA, catalog=True)
 
     catalog = json.loads(args.catalog.read_text())
     by_author = collections.Counter(b["authors"][0] for b in catalog if b["authors"])
@@ -113,7 +64,7 @@ def main() -> int:
     s = harness.Session(args, zd, fx, "badge")
     try:
         harness.write_server_settings(s, harness.server_from_env(), badge_downloaded=True)
-        s.start(initialize_settings=False, env_overrides=e2e_covers.FORMA)
+        s.start(initialize_settings=False, env_overrides=harness.FORMA)
         harness.wait_for(lambda: (lambda v: v if (v.get("last_result") or {}).get("sync") else None)(
             s.cmd("athenaeum_visible")), 300, "first sync")
 
@@ -134,13 +85,13 @@ def main() -> int:
             report[mode]["screenshot"] = s.shot("badge-" + mode)
 
         def search(query: str, label: str) -> dict:
-            s.cmd("cl_search", query=query, path=str(s.library))
+            s.cmd("srch", query=query, path=str(s.library), zen=True)
             def shown():
-                r = s.cmd("cl_search_results")
+                r = s.cmd("srch_results")
                 return r if r.get("open") or r.get("top_text") else None
             r = harness.wait_for(shown, 30, "search " + query)
             time.sleep(3)
-            r = s.cmd("cl_search_results")
+            r = s.cmd("srch_results")
             items = r.get("items") or []
             if not isinstance(items, list):  # an empty Lua table arrives as {}
                 items = []
@@ -155,7 +106,7 @@ def main() -> int:
         report["search_other"], other_items = search(other.split()[-1], "other")
         cloud_item = next((i for i in other_items if i["cloud"]), None)
         if cloud_item:
-            s.cmd("cl_search_tap", path=cloud_item["path"])
+            s.cmd("srch_tap", path=cloud_item["path"])
             time.sleep(1)
             report["tap_details_shown"] = s.cmd("athenaeum_state").get("last_details") == cloud_item["path"]
             report["tap_screenshot"] = s.shot("search-tap")
@@ -176,11 +127,7 @@ def main() -> int:
         "cloud_result_tap_shows_details": report.get("tap_details_shown") is True,
         "no_match_no_results": (report.get("search_none") or {}).get("results", 1) == 0,
     }
-    report["checks"] = checks
-    report["all_passed"] = all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks)
 
 
 if __name__ == "__main__":

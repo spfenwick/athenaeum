@@ -374,9 +374,7 @@ for _i, wal in ipairs({ true, false }) do
             check(not pcall(write), what .. ": refused while another writes" .. name)
         end)
         local ok, err = pcall(function()
-            store:begin()
-            store:setMeta("after", what)
-            store:commit()
+            store:exclusive(function() store:setMeta("after", what) end)
         end)
         check(ok, what .. ": the next transaction works" .. name .. ": " .. tostring(err))
         if not ok then store:rollback() end

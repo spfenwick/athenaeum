@@ -32,24 +32,34 @@ local function fullSyncText(mode)
     return ({ daily = _("daily"), weekly = _("weekly"), never = _("never") })[mode]
 end
 
+-- A row of the details sheet that opens a menu, drawn like ZenOS's
+-- submenus: it closes the sheet (close) and shows the button rows that
+-- rowsFor(close_menu) returns (nil: none to show).
+local function submenuRow(icon, label, enabled, close, rowsFor)
+    local Details = require("athenaeum/zenos/details")
+    local arrow = Details.icon("arrow_right")
+    return {
+        text = Details.label(icon, label) .. (arrow and "  " .. arrow or ""),
+        align = "left",
+        enabled = enabled,
+        callback = function()
+            close()
+            local menu
+            local rows = rowsFor(function() UIManager:close(menu) end)
+            if rows then menu = Details.menu(label, Guard.wrapCallbacks(rows)) end
+        end,
+    }
+end
+
 -- With Concordance: the details sheet's "Read status" row, as in ZenOS's
 -- book menu: it closes the sheet (close) and opens the status menu. Nil
 -- without Concordance.
 local function statusRow(id, full, close)
     local Identity = Library.identity()
     if not (Identity and type(Identity.setBookState) == "function") then return nil end
-    local Details = require("athenaeum/zenos/details")
-    local arrow = Details.icon("arrow_right")
-    return {{
-        text = Details.label("read_status", _("Read status")) .. (arrow and "  " .. arrow or ""),
-        align = "left",
-        callback = function()
-            close()
-            local menu
-            local rows = Library.statusRows(id, full, function() UIManager:close(menu) end)
-            if rows then menu = Details.menu(_("Read status"), Guard.wrapCallbacks(rows)) end
-        end,
-    }}
+    return { submenuRow("read_status", _("Read status"), true, close, function(close_menu)
+        return Library.statusRows(id, full, close_menu)
+    end) }
 end
 
 --- The rows of a cloud book's "Download" menu, drawn like ZenOS's submenus:
@@ -83,18 +93,9 @@ function Library.detailsButtons(id, full, close)
     local first = choices[1]
     local download
     if #choices > 1 then
-        local arrow = Details.icon("arrow_right")
-        download = {
-            text = Details.label("download", _("Download")) .. (arrow and "  " .. arrow or ""),
-            align = "left",
-            enabled = not busy,
-            callback = function()
-                close()
-                local menu
-                local rows = Library.formatRows(id, choices, function() UIManager:close(menu) end)
-                menu = Details.menu(_("Download"), Guard.wrapCallbacks(rows))
-            end,
-        }
+        download = submenuRow("download", _("Download"), not busy, close, function(close_menu)
+            return Library.formatRows(id, choices, close_menu)
+        end)
     else
         download = {
             text = Details.label("download", _("Download")),
@@ -161,8 +162,7 @@ function Library.statusText()
         table.insert(overview, T(_("Last error: %1"), r and r.error
             and T("%1 (%2)", r.error, jobName(r.mode, r.sync and r.sync.escalated)) or _("none")))
         if Library.job then
-            table.insert(overview, ({ quick = _("Quick sync running…"), full = _("Full sync running…"),
-                scan = _("Checking the folder…") })[Library.job.mode] or _("Downloading covers…"))
+            table.insert(overview, Library.JOB_MODES[Library.job.mode].running)
         end
     else
         table.insert(overview, _("No catalog chosen."))

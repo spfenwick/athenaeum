@@ -214,6 +214,30 @@ do
     store:close()
 end
 
+-- A file not scanned yet goes by its name: ".kepub.epub" in any case is one
+-- suffix, and dots in the name aren't one.
+do
+    local function parsed(name)
+        local info = Matcher.fromFilename(name)
+        return (info.authors[1] or "") .. "|" .. info.title
+    end
+    eq(parsed("Ann - T.epub"), "Ann|T", "name: author and title")
+    eq(parsed("Just a Title.pdf"), "|Just a Title", "name: a title alone")
+    eq(parsed("J.R.R. Tolkien - The Hobbit.kepub.epub"), "J.R.R. Tolkien|The Hobbit", "name: kepub, dots in the author")
+    eq(parsed("Ann - Vol. 2.Kepub.EPUB"), "Ann|Vol. 2", "name: kepub in capitals, a dot in the title")
+
+    local folder = TMP .. "/kepubs"
+    rmrf(folder)
+    mkdir(folder)
+    for _i, name in ipairs({ "J.R.R. Tolkien - The Hobbit.kepub.epub", "Ann - T.KEPUB", "Ann - T.DOCX", "notes.xyz", "README" }) do
+        local f = io.open(folder .. "/" .. name, "w"); f:write("x"); f:close()
+    end
+    local matched, unmatched = Matcher.match(folder, {},
+        { { id = "h", title = "The Hobbit", authors = { "J.R.R. Tolkien" } } })
+    eq(matched.h, folder .. "/J.R.R. Tolkien - The Hobbit.kepub.epub", "matched by its name before it's scanned")
+    eq(#unmatched, 2, "other book files, in any case; not other files")
+end
+
 -- File names -------------------------------------------------------------------------
 
 do

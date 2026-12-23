@@ -300,6 +300,61 @@ do
     Guard.failed, Guard.unavailable, Guard.on_failure, Guard.notified = saved[1], saved[2], saved[3], saved[4]
 end
 
+-- Background jobs, in real subprocesses ---------------------------------------------
+
+do
+    local Subprocess = require("athenaeum/support/subprocess")
+    local Guard = require("athenaeum/support/guard")
+    local UIManager = require("ui/uimanager")
+    local ffiutil = require("ffi/util")
+    local real_schedule, real_start = UIManager.scheduleIn, Subprocess.start
+    local poll, intervals = nil, {}
+    UIManager.scheduleIn = function(_self, s, fn) intervals[#intervals + 1] = s; poll = fn end
+    -- Runs fn to its end: how often on_done was called, and with what.
+    local function run(fn)
+        local calls, result = 0, nil
+        poll, intervals = nil, {}
+        local started = Subprocess.run(fn, { name = "test", interval = 7,
+            on_done = function(r) calls, result = calls + 1, r end })
+        check(started == true and calls == 0, "started, not done yet")
+        for _i = 1, 500 do
+            if not poll then break end
+            local p = poll
+            poll = nil
+            p()
+            if poll then ffiutil.usleep(10000) end
+        end
+        return calls, result
+    end
+    local calls, result = run(function() ffiutil.usleep(50000) return { n = 3, list = { "a" } } end)
+    check(calls == 1 and result.n == 3 and result.list[1] == "a", "the table fn returned, once")
+    check(#intervals > 1 and intervals[1] == 7 and intervals[2] == 7, "checked again every interval until it's done")
+    calls, result = run(function() error("simulated", 0) end)
+    check(calls == 1 and result.error == "simulated", "an error in fn")
+    calls, result = run(function() require("ffi").C._exit(1) end)
+    check(calls == 1 and result == nil, "died: no result")
+
+    Subprocess.start = function() return false, "no fork" end
+    poll = nil
+    local started, err = Subprocess.run(function() end, { name = "test", interval = 1,
+        on_done = function() error("called") end })
+    check(started == nil and err == "no fork" and poll == nil, "can't start: said, nothing scheduled")
+
+    -- An error in on_done turns "jobs" off, not KOReader.
+    local saved = { Guard.failed, Guard.notified }
+    Guard.failed, Guard.notified = {}, true
+    Subprocess.start = real_start
+    Subprocess.run(function() return {} end, { name = "test", interval = 1, on_done = function() error("simulated") end })
+    for _i = 1, 500 do
+        if Guard.failed.jobs then break end
+        ffiutil.usleep(10000)
+        poll()
+    end
+    check(Guard.failed.jobs ~= nil, "on_done runs guarded")
+    Guard.failed, Guard.notified = saved[1], saved[2]
+    UIManager.scheduleIn = real_schedule
+end
+
 -- Settings: their own file ----------------------------------------------------------
 
 do

@@ -36,9 +36,11 @@ end
 -- Runs fn and adds its duration to self.spent[part].
 function Sync:timed(part, fn, ...)
     local t0 = self.clock()
-    local results = Timing.pack(fn(...))
-    self.spent[part] = self.spent[part] + (self.clock() - t0)
-    return unpack(results, 1, results.n)
+    local function done(...)
+        self.spent[part] = self.spent[part] + (self.clock() - t0)
+        return ...
+    end
+    return done(fn(...))
 end
 
 --- Timings for this sync, in the form Timing.recordAll() takes.

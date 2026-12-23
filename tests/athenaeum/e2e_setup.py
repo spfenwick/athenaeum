@@ -9,7 +9,8 @@ server (rclone serve webdav):
 - Athenæum only, with a wrong password: the check says the login was
   refused. Offline (from the menu): "Not connected", and "(not checked)"
   in the summary; Cancel saves nothing.
-- Concordance only: its own wizard, the server checked, Finish, and the
+- Concordance only: its own wizard, a Dropbox and a WebDAV server to
+  choose from, the WebDAV one checked, Finish, and the
   first sync reaching the server.
 - Both, with the catalog and the server in place: one wizard, both saved.
 - Both, with neither in place: both "none" screens, skipped; at the next
@@ -26,7 +27,6 @@ from __future__ import annotations
 
 import base64
 import io
-import json
 import shutil
 import socket
 import subprocess
@@ -97,11 +97,6 @@ EXTRA = """
         if w.onClose then w:onClose() else UIManager:close(w) end
         UIManager:forceRePaint()
         return { ok = true, closed = w.name or w.title or "?" }
-    end
-    if kind == "qs_offline" then
-        local NetworkMgr = require("ui/network/manager")
-        NetworkMgr.isConnected = function() return false end
-        return { ok = true }
     end
     if kind == "qs_run_from_menu" then
         local Library = package.loaded["athenaeum/library"]
@@ -266,6 +261,8 @@ def dav_entry(url: str) -> dict:
 
 
 DROPBOX = {"name": "Box", "type": "dropbox", "password": "x", "address": "k:s", "url": "/"}
+# A kind Concordance can't sync with.
+FTP = {"name": "Old", "type": "ftp", "address": "ftp://127.0.0.1:9", "username": "u", "password": "p", "url": "/"}
 
 
 # Driving the wizard ------------------------------------------------------------
@@ -405,7 +402,7 @@ def athenaeum_wrong_password(args, zd, fx, catalog_url: str, report: dict, check
         checks["p_cancel_saves_nothing"] = not (w.state().get("athenaeum") or {}).get("server")
 
         # Offline, from the menu.
-        s.cmd("qs_offline")
+        s.cmd("cl_set_online", online=False)
         s.cmd("qs_run_from_menu")
         one = w.wait("Use My Library?")
         checks["o_from_menu_no_welcome"] = bool(one)
@@ -427,18 +424,17 @@ def athenaeum_wrong_password(args, zd, fx, catalog_url: str, report: dict, check
 
 
 def walk_concordance(w: Wizard, checks: dict, prefix: str) -> None:
-    """From "Use Home?" through Concordance's steps to the Ready screen."""
-    w.tap("Use it")
+    """From the server chosen through Concordance's steps to the Ready screen."""
     folder = w.wait("Folder on the server", 40)
     checks[f"{prefix}_server_checked_then_folder"] = bool(folder)
     w.tap("Use this folder")
     what = w.wait("What to sync")
-    # Ticked: all four, reading position too.
+    # Ticked: all three.
     ticks = {b["text"][2:]: b["text"].startswith("☑") for b in what.get("buttons") or []
              if b["text"][:1] in "☑☐"}
     checks[f"{prefix}_what_to_sync_defaults"] = ticks == {
         "Reading statistics": True, "Highlights, notes and bookmarks": True,
-        "Book status, collections and history": True, "Reading position": True}
+        "Book status, collections and history": True}
     w.tap("Next")
 
 
@@ -458,8 +454,9 @@ def concordance_only(args, zd, fx, dav_url: str, dav_root: Path, report: dict, c
         time.sleep(max(0.0, 30 - (time.monotonic() - s.started_at)))
         checks["c_no_sync_before_chosen"] = not any(dav_root.rglob("*"))
         w.tap("Set up now")
-        one = w.wait("Use Home?")
-        checks["c_dropbox_left_out"] = bool(one)
+        servers = w.wait("Choose the server")
+        checks["c_dropbox_and_webdav_offered"] = has_button(servers, "Box") and has_button(servers, "Home")
+        w.tap("Home")
         walk_concordance(w, checks, "c")
         ready = w.wait("Ready")
         checks["c_summary"] = "Sync server: Home" in ready.get("title", "")
@@ -500,6 +497,7 @@ def both(args, zd, fx, catalog_url: str, dav_url: str, dav_root: Path, report: d
         w.tap("Use this folder")
         one = w.wait("Use Home?")
         checks["b_concordance_after_athenaeum"] = bool(one)
+        w.tap("Use it")
         walk_concordance(w, checks, "b")
         ready = w.wait("Ready")
         title = ready.get("title", "")
@@ -528,7 +526,7 @@ def both_none(args, zd, fx, report: dict, checks: dict) -> None:
     w = Wizard(s, log)
     try:
         write_opds(s, [GUTENBERG])
-        write_cloud(s, [DROPBOX])
+        write_cloud(s, [FTP])
         s.start(extra_plugins=(args.concordance,))
         w.wait("Set up Athenæum and Concordance", WIZARD_WAIT)
         w.tap("Set up now")
@@ -537,9 +535,8 @@ def both_none(args, zd, fx, report: dict, checks: dict) -> None:
         # Without a catalog, the folder can still be chosen.
         w.wait("Library folder")
         w.tap("Use this folder")
-        none = w.wait("Add your WebDAV server")
-        checks["n_server_none_screen"] = "Dropbox works for settings sync only" in none.get("title", "") \
-            and has_button(none, "Open Cloud storage")
+        none = w.wait("Add your Dropbox or WebDAV server")
+        checks["n_server_none_screen"] = has_button(none, "Open Cloud storage") and has_button(none, "Skip")
         report["both_none"]["shot"] = s.shot("no-server")
         w.tap("Open Cloud storage")
         try:
@@ -591,7 +588,7 @@ def main() -> int:
         i = sys.argv.index("--concordance")
         CONCORDANCE = Path(sys.argv[i + 1])
         del sys.argv[i:i + 2]
-    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA)
+    args, zd, fx = harness.setup(EXTRA)
     args.concordance = CONCORDANCE.resolve()
     report: dict = {}
     checks: dict = {}
@@ -618,11 +615,7 @@ def main() -> int:
         shutil.rmtree(dav_tmp, ignore_errors=True)
 
     report["catalog_requests"] = Catalog.log[:40]
-    report["checks"] = checks
-    report["all_passed"] = bool(checks) and all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    print(json.dumps({"checks": checks, "all_passed": report["all_passed"]}, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks, brief=True)
 
 
 if __name__ == "__main__":

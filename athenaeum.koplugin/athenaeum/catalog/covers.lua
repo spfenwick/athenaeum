@@ -24,10 +24,9 @@ local logger = require("logger")
 
 local Covers = {
     config = nil,   -- { server, db_path, dir, wal }
-    job = nil,      -- { pid, fd, books }
+    job = nil,      -- { books, ids, started }
     pending = {},   -- id -> book, asked for while a job runs
-    pending_count = 0,
-    sleep_job = nil, -- { pid, fd, id, done }: a full-size cover for the sleep screen
+    sleep_job = nil, -- { id }: a full-size cover for the sleep screen
     on_arrived = nil, -- function(books) whose cover state a job changed
     current = nil,  -- function(book) -> the catalog's table for that book now, or nil
 }
@@ -90,6 +89,18 @@ local function saveFile(path, data)
     return false
 end
 
+-- The names in a folder, read before anything in it is removed; nil if it
+-- can't be read.
+local function namesIn(dir)
+    local ok, iter, d = pcall(lfs.dir, dir)
+    if not ok then return nil end
+    local names = {}
+    for name in iter, d do
+        if name ~= "." and name ~= ".." then names[#names + 1] = name end
+    end
+    return names
+end
+
 -- Full-size covers for the sleep screen --------------------------------------------
 
 -- Subfolder of the covers folder (book covers' subfolders are two
@@ -130,13 +141,8 @@ function Covers.downloadSleepCover(fetch, root, dir, book, opts)
         return { network_error = "couldn't save the cover" }
     end
     -- Only the newest is kept.
-    local ok, iter, d = pcall(lfs.dir, sleep_dir)
-    if ok then
-        local old = {}
-        for name in iter, d do
-            if name ~= "." and name ~= ".." and sleep_dir .. "/" .. name ~= path then old[#old + 1] = name end
-        end
-        for _i, name in ipairs(old) do os.remove(sleep_dir .. "/" .. name) end
+    for _i, name in ipairs(namesIn(sleep_dir) or {}) do
+        if sleep_dir .. "/" .. name ~= path then os.remove(sleep_dir .. "/" .. name) end
     end
     return { file = path, w = w, h = h }
 end
@@ -304,18 +310,6 @@ function Covers.prefetch(fetch, root, store, dir, opts)
     return result
 end
 
--- The names in a folder, read before anything in it is removed; nil if it
--- can't be read.
-local function namesIn(dir)
-    local ok, iter, d = pcall(lfs.dir, dir)
-    if not ok then return nil end
-    local names = {}
-    for name in iter, d do
-        if name ~= "." and name ~= ".." then names[#names + 1] = name end
-    end
-    return names
-end
-
 local CLEANUP_BATCH = 100 -- files removed at a time, letting others write in between
 
 --- Removes cover files no book uses (books gone from the catalog), and
@@ -376,6 +370,8 @@ function Covers.busy()
     return Covers.job ~= nil
 end
 
+local jobDone
+
 local function start(books)
     local cfg = Covers.config
     if not cfg or #books == 0 then return false end
@@ -383,28 +379,24 @@ local function start(books)
     for _i, b in ipairs(books) do
         table.insert(list, { id = b.id, href = b.cover_href, shown = b.cover_file ~= nil })
     end
-    local pid, fd = require("athenaeum/support/subprocess").start(function()
+    local started, err = require("athenaeum/support/subprocess").run(function()
         local Store = require("athenaeum/catalog/store")
         local Http = require("athenaeum/catalog/http")
-        local result
-        local ok, err = pcall(function()
-            Store.with(cfg.db_path, cfg.wal, function(store)
-                Covers.addValidators(store, cfg.dir, list)
-                result = Covers.download(Http.fetcher(cfg.server), cfg.server.url, store, cfg.dir, list)
-            end)
+        return Store.with(cfg.db_path, cfg.wal, function(store)
+            Covers.addValidators(store, cfg.dir, list)
+            return Covers.download(Http.fetcher(cfg.server), cfg.server.url, store, cfg.dir, list)
         end)
-        if not ok then result = { error = tostring(err), results = {} } end
-        return result
-    end)
-    if not pid then
-        logger.warn("Athenaeum: can't start cover download", fd)
+    end, {
+        name = "covers result", interval = 0.5,
+        on_done = function(result) jobDone(Covers.job, result) end,
+    })
+    if not started then
+        logger.warn("Athenaeum: can't start cover download", err)
         return false
     end
     local ids = {}
     for _i, b in ipairs(books) do ids[b.id] = true end
-    Covers.job = { pid = pid, fd = fd, books = books, ids = ids, started = require("athenaeum/support/timing").start() }
-    local UIManager = require("ui/uimanager")
-    UIManager:scheduleIn(0.5, Covers.poll)
+    Covers.job = { books = books, ids = ids, started = require("athenaeum/support/timing").start() }
     return true
 end
 
@@ -421,7 +413,6 @@ function Covers.request(books)
                 -- page's request until the covers arrive): not queued twice.
                 if not Covers.pending[b.id] and not (Covers.job.ids and Covers.job.ids[b.id]) then
                     Covers.pending[b.id] = b
-                    Covers.pending_count = Covers.pending_count + 1
                 end
             else
                 table.insert(fresh, b)
@@ -439,17 +430,12 @@ local function live(b)
     if type(cur) == "table" and cur ~= b then return cur end
 end
 
-local function pollCovers()
-    local job = Covers.job
-    if not job then return end
-    local done, result = require("athenaeum/support/subprocess").collect(job, "covers result")
-    if not done then
-        require("ui/uimanager"):scheduleIn(0.5, Covers.poll)
-        return
-    end
+-- A download finished: result is what Covers.download returned, { error },
+-- or nil if its subprocess died.
+jobDone = function(job, result)
     -- Not busy any more, whatever happens below.
     Covers.job = nil
-    result = result or { error = "the cover download stopped unexpectedly", results = {} }
+    result = result or { error = "the cover download stopped unexpectedly" }
     if result.error then logger.warn("Athenaeum: covers:", result.error) end
     local Timing = require("athenaeum/support/timing")
     Timing.recordAll(result.timing, "covers on demand: ")
@@ -490,7 +476,7 @@ local function pollCovers()
         local cur = live(b) or b
         if not cur.cover_file or cur.cover_stale then table.insert(next_books, cur) end
     end
-    Covers.pending, Covers.pending_count = {}, 0
+    Covers.pending = {}
     if #next_books > 0 and not start(next_books) then
         -- Couldn't start: reported too (redrawn without a cover), to try
         -- again soon.
@@ -506,27 +492,7 @@ local function pollCovers()
     end
 end
 
-function Covers.poll()
-    return require("athenaeum/support/guard").call("jobs", pollCovers)
-end
-
-local function pollSleepCover()
-    local job = Covers.sleep_job
-    if not job then return end
-    local done, result = require("athenaeum/support/subprocess").collect(job, "sleep cover result")
-    if not done then
-        require("ui/uimanager"):scheduleIn(1, Covers.pollSleepCover)
-        return
-    end
-    Covers.sleep_job = nil
-    if type(result) ~= "table" then result = { network_error = "the cover download stopped unexpectedly" } end
-    if result.network_error then logger.info("Athenaeum: sleep cover:", result.network_error) end
-    if job.done then job.done(job.id, result) end
-end
-
-function Covers.pollSleepCover()
-    return require("athenaeum/support/guard").call("jobs", pollSleepCover)
-end
+Covers._jobDone = jobDone -- for tests
 
 --- Downloads a book's full-size cover in the background (book: { id,
 -- cover_full_href }); done(id, result) gets downloadSleepCover's result.
@@ -536,18 +502,25 @@ function Covers.requestSleepCover(book, done)
     if Covers.sleep_job or not book.cover_full_href or not Covers.canFetch() then return false end
     local cfg = Covers.config
     local item = { id = book.id, href = book.cover_full_href }
-    local pid, fd = require("athenaeum/support/subprocess").start(function()
+    local started, start_err = require("athenaeum/support/subprocess").run(function()
         local Http = require("athenaeum/catalog/http")
-        local ok, result = pcall(Covers.downloadSleepCover,
-            Http.retrying(Http.fetcher(cfg.server)), cfg.server.url, cfg.dir, item)
-        return ok and result or { network_error = tostring(result) }
-    end)
-    if not pid then
-        logger.warn("Athenaeum: can't start sleep cover download", fd)
+        return Covers.downloadSleepCover(Http.retrying(Http.fetcher(cfg.server)), cfg.server.url, cfg.dir, item)
+    end, {
+        name = "sleep cover result", interval = 1,
+        on_done = function(result)
+            Covers.sleep_job = nil
+            result = result or { error = "the cover download stopped unexpectedly" }
+            -- Our own errors count as the network's: tried again later.
+            if result.error then result = { network_error = result.error } end
+            if result.network_error then logger.info("Athenaeum: sleep cover:", result.network_error) end
+            if done then done(item.id, result) end
+        end,
+    })
+    if not started then
+        logger.warn("Athenaeum: can't start sleep cover download", start_err)
         return false
     end
-    Covers.sleep_job = { pid = pid, fd = fd, id = book.id, done = done }
-    require("ui/uimanager"):scheduleIn(1, Covers.pollSleepCover)
+    Covers.sleep_job = { id = book.id }
     return true
 end
 

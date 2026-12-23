@@ -165,8 +165,6 @@ function Store:run(sql, ...)
     end)
 end
 
-function Store:begin() execClosed(self.conn, "BEGIN;") end
-function Store:commit() execClosed(self.conn, "COMMIT;") end
 function Store:rollback() pcall(execClosed, self.conn, "ROLLBACK;") end
 
 --- Runs fn holding the database's write lock, so nothing another process
@@ -333,7 +331,7 @@ function Store:has(uuid)
 end
 
 -- Listing rows split their authors and tags only when they're used.
-local LIST_FIELDS = { authors = 3, tags = 4 }
+local LIST_FIELDS = { authors = true, tags = true }
 local ListingRow = {
     __index = function(book, key)
         local raw = LIST_FIELDS[key] and rawget(book, "_" .. key)

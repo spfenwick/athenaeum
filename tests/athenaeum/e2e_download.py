@@ -23,35 +23,13 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import e2e_covers  # noqa: E402
 import harness  # noqa: E402
 
 EXTRA = """
-    if kind == "cl_set_online" then
-        local NetworkMgr = require("ui/network/manager")
-        if params.online then
-            if NetworkMgr._cl_orig_isConnected then
-                NetworkMgr.isConnected = NetworkMgr._cl_orig_isConnected
-                NetworkMgr._cl_orig_isConnected = nil
-            end
-            if params.broadcast then
-                UIManager:broadcastEvent(require("ui/event"):new("NetworkConnected"))
-            end
-        else
-            NetworkMgr._cl_orig_isConnected = NetworkMgr._cl_orig_isConnected or NetworkMgr.isConnected
-            NetworkMgr.isConnected = function() return false end
-        end
-        return { ok = true }
-    end
     if kind == "cl_goto_page" then
         local fc = require("apps/filemanager/filemanager").instance.file_chooser
         fc:onGotoPage(params.page)
         return { ok = true, page = fc.page, pages = fc.page_num }
-    end
-    if kind == "cl_redraw" then
-        local fc = require("apps/filemanager/filemanager").instance.file_chooser
-        fc:updateItems(1, true)
-        return { ok = true }
     end
     if kind == "cl_details" then
         local Virtual = package.loaded["athenaeum/zenos/virtual"]
@@ -60,41 +38,11 @@ EXTRA = """
         Virtual.showDetails(book.path)
         return { ok = true, path = book.path }
     end
-    if kind == "cl_details_buttons" then
-        local Library = package.loaded["athenaeum/library"]
-        local rows = Library.detailsButtons(params.id, Library.bookDetails(params.id), function() end)
-        local texts = {}
-        for r, row in ipairs(rows) do
-            for c, b in ipairs(row) do
-                table.insert(texts, { row = r, col = c, text = b.text, enabled = b.enabled ~= false })
-            end
-        end
-        if params.press then rows[params.row][params.col].callback() end
-        return { ok = true, buttons = texts }
-    end
-    if kind == "cl_book_state" then
-        local Virtual = package.loaded["athenaeum/zenos/virtual"]
-        local Library = package.loaded["athenaeum/library"]
-        local Downloads = package.loaded["athenaeum/folder/downloads"]
-        local file = Library.matched and Library.matched[params.id]
-        local details = Library.bookDetails(params.id)
-        local lfs = require("libs/libkoreader-lfs")
-        local ReaderUI = package.loaded["apps/reader/readerui"]
-        -- A cloud book is in Virtual.by_id; once downloaded, it's a matched
-        -- file at the same path.
-        return { ok = true, cloud_entry = Virtual.by_id[params.id] ~= nil, file = file or false,
-            file_mtime = file and lfs.attributes(file, "modification") or false,
-            added = details and details.added or false,
-            downloading = Downloads.busy(),
-            reader_open = ReaderUI ~= nil and ReaderUI.instance ~= nil,
-            reader_file = ReaderUI and ReaderUI.instance and ReaderUI.instance.document
-                and ReaderUI.instance.document.file or false }
-    end
 """
 
 
 def main() -> int:
-    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, e2e_covers.EXTRA, EXTRA, catalog=True)
+    args, zd, fx = harness.setup(EXTRA, catalog=True)
 
     catalog = json.loads(args.catalog.read_text())
     small = sorted((b for b in catalog if len(b["formats"]) == 1 and "epub" in b["formats"][0]["type"]
@@ -107,7 +55,7 @@ def main() -> int:
     s = harness.Session(args, zd, fx, "dl")
     try:
         harness.write_server_settings(s, harness.server_from_env())
-        s.start(initialize_settings=False, env_overrides=e2e_covers.FORMA)
+        s.start(initialize_settings=False, env_overrides=harness.FORMA)
 
         def visible():
             return s.cmd("athenaeum_visible")
@@ -193,11 +141,7 @@ def main() -> int:
         "download_and_read_opens_it": dr.get("opened_the_download") is True,
         "download_and_read_not_a_cloud_book": dr.get("cloud_entry_gone") is True,
     }
-    report["checks"] = checks
-    report["all_passed"] = all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks)
 
 
 if __name__ == "__main__":

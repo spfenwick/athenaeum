@@ -69,7 +69,7 @@ def write_epub(path: Path, uuid: str, title: str, author: str) -> None:
 
 
 def main() -> int:
-    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA, catalog=True)
+    args, zd, fx = harness.setup(EXTRA, catalog=True)
 
     catalog = json.loads(args.catalog.read_text())
     epub_book = next(b for b in catalog if any("epub" in f["type"] for f in b["formats"]))
@@ -98,8 +98,9 @@ def main() -> int:
         started = time.monotonic()
         def synced(r):
             result = r.get("last_result") or {}
-            done = not r.get("syncing") and (result.get("sync") or result.get("error"))
-            return r if done else None
+            # Not once nothing's running: a cover download starts straight
+            # after the sync, and its result replaces the sync's.
+            return r if result.get("sync") or result.get("error") else None
         st = harness.wait_for(lambda: synced(state()), 300, "automatic sync")
         report["sync_seconds"] = round(time.monotonic() - started, 1)
         report["after_sync"] = {k: st.get(k) for k in ("cloud", "stats", "last_result", "is_cloud", "matched",
@@ -144,11 +145,7 @@ def main() -> int:
         and report.get("details_for") == report.get("first_cloud"),
         "same_books_after_restart": (report.get("after_restart") or {}).get("cloud") == after.get("cloud"),
     }
-    report["checks"] = checks
-    report["all_passed"] = all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks)
 
 
 if __name__ == "__main__":

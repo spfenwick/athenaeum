@@ -17,7 +17,6 @@ Exits 1 if a check fails.
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -62,7 +61,7 @@ EXTRA = """
 
 
 def main() -> int:
-    args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA)
+    args, zd, fx = harness.setup(EXTRA)
     report: dict = {}
     checks: dict = {}
 
@@ -106,11 +105,7 @@ def main() -> int:
     finally:
         s.close()
 
-    report["checks"] = checks
-    report["all_passed"] = bool(checks) and all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks)
 
 
 if __name__ == "__main__":

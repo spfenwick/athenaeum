@@ -37,50 +37,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness  # noqa: E402
 
 EXTRA = r"""
-    if kind == "srch" then
-        local fm = require("apps/filemanager/filemanager").instance
-        local fs = fm.filesearcher
-        local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
-        if fs.booklist_menu then fs.booklist_menu.close_callback() end
-        local cfg = require("config/manager").get()
-        cfg.search = cfg.search or {}
-        cfg.search.substring = params.substring
-        cfg.features.search = params.zen
-        FileSearcher.search_string = params.query
-        FileSearcher.search_hash = nil
-        fs.include_subfolders = true
-        fs.case_sensitive = false
-        fs.use_patterns = false
-        fs.include_metadata = true
-        if params.roots then
-            fs._zen_search_paths = params.roots
-            FileSearcher.search_path = params.roots[1]
-        elseif params.zen then
-            -- As ZenOS's search dialog sets them (its getList searches each).
-            fs._zen_search_paths = { params.path }
-            FileSearcher.search_path = params.path
-        else
-            fs._zen_search_paths = nil
-            FileSearcher.search_path = params.path
-        end
-        require("ui/trapper"):wrap(function() fs:doSearch() end)
-        return { ok = true }
-    end
-    if kind == "srch_results" then
-        local fs = require("apps/filemanager/filemanager").instance.filesearcher
-        local menu = fs.booklist_menu
-        local Virtual = package.loaded["athenaeum/zenos/virtual"]
-        local out = {}
-        if menu then
-            for _i, item in ipairs(menu.item_table or {}) do
-                out[#out + 1] = { path = item.path, cloud = Virtual.isVirtual(item.path),
-                    title = item.doc_props and item.doc_props.display_title or false }
-            end
-        end
-        local Guard = package.loaded["athenaeum/support/guard"]
-        return { ok = true, open = menu ~= nil, items = out, search_ok = Guard.ok("search"),
-            status = Guard.statusText() }
-    end
     if kind == "srch_count" then
         local fc = require("apps/filemanager/filemanager").instance.file_chooser
         local Virtual = package.loaded["athenaeum/zenos/virtual"]
@@ -152,16 +108,9 @@ EXTRA = r"""
             tapped = tapped, tapped_dim = tapped_dim, cloud_selected = cloud_selected, selected = selected,
             has_cloud = cloud_item ~= nil }
     end
-    if kind == "srch_tap" then
-        local menu = require("apps/filemanager/filemanager").instance.filesearcher.booklist_menu
-        for _i, item in ipairs(menu.item_table) do
-            if item.path == params.path then menu:onMenuSelect(item) return { ok = true } end
-        end
-        return { ok = false }
-    end
 """
 
-args, zd, fx = harness.setup(harness.EXTRA_COMMANDS, EXTRA)
+args, zd, fx = harness.setup(EXTRA)
 s = harness.Session(args, zd, fx, "search")
 report = {}
 try:

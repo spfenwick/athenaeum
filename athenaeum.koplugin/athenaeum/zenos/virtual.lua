@@ -335,11 +335,11 @@ local function docProps(book)
     return {
         pages = nil,
         title = book.title,
-        authors = book.authors and table.concat(book.authors, "\n") or nil,
+        authors = Virtual.listText(book, "authors"),
         series = book.series,
         series_index = book.series_index,
         language = book.language,
-        keywords = book.tags and table.concat(book.tags, "\n") or nil,
+        keywords = Virtual.listText(book, "tags"),
         description = book.summary,
     }
 end

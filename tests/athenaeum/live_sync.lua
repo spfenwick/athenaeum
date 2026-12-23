@@ -1,9 +1,11 @@
 --[[
 Full and quick sync against a real catalog, with the plugin's own code, in
-KOReader's LuaJIT. Read-only. Credentials from the environment:
+KOReader's LuaJIT. Only reads from the server; the database is kept at the
+path given. Credentials from the environment. In a KOReader emulator's
+koreader folder:
 
-    CL_URL=… CL_USER=… CL_PASS=… KOREADER_DIR=… \
-        tests/athenaeum/live_sync.sh <database path>
+    KO_HOME=$(mktemp -d) CL_URL=… CL_USER=… CL_PASS=… \
+        ./luajit <repository>/tests/athenaeum/live_sync.lua <repository> <database path>
 ]]
 local REPO, DB = arg[1], arg[2]
 require("setupkoenv")
@@ -29,8 +31,7 @@ end
 
 local store = Store.open(DB, true)
 local function run(label, mode)
-    local s = Sync.new{ store = store, root = server.url, fetch = Http.fetcher(server),
-        progress = function(what, n, m) if what == "series" and n % 25 == 0 then out:write("  series ", n, "/", m, "\n") end end }
+    local s = Sync.new{ store = store, root = server.url, fetch = Http.fetcher(server) }
     local started = time.now()
     local r, err = s[mode](s)
     report(label, r, err, started)

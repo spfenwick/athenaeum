@@ -46,20 +46,20 @@ stub("ui/network/manager", {
 -- Subprocesses: the job runs when it's collected (by the poll), so nothing
 -- may depend on its result before that.
 local jobs, in_child, fork_fails, child_dies = 0, false, false, false
-stub("athenaeum/support/subprocess", {
-    start = function(fn)
-        if fork_fails then return false, "no fork" end
-        jobs = jobs + 1
-        return fn, 1
-    end,
-    collect = function(job)
-        if child_dies then return true, nil end
-        in_child = true
-        local result = job.pid()
-        in_child = false
-        return true, result
-    end,
-})
+local Subprocess = dofile("athenaeum.koplugin/athenaeum/support/subprocess.lua")
+Subprocess.start = function(fn)
+    if fork_fails then return false, "no fork" end
+    jobs = jobs + 1
+    return fn, 1
+end
+Subprocess.collect = function(job)
+    if child_dies then return true, nil end
+    in_child = true
+    local result = job.pid()
+    in_child = false
+    return true, result
+end
+stub("athenaeum/support/subprocess", Subprocess)
 local guarded = {} -- the functions Guard.task wrapped
 stub("athenaeum/support/guard", { task = function(_, fn)
     guarded[fn] = true
@@ -204,18 +204,12 @@ local n = #shown
 U.check(plugin, true)
 check(#shown == n + 1 and shown[#shown].text:find("after KOReader restarts"), "installed update waits for a restart")
 
--- Up to date: the plugin's extra check runs and adds to the report.
-local extra = {}
-local E = UpdateCore.new{ name = "knuthplass", title = "K", repo = "o/r", settings_key = "k2",
-    after_check = function(_, interactive, mode, fetch, report)
-        table.insert(extra, { interactive, mode, type(fetch) })
-        table.insert(report, "Engine: fine.")
-    end }
+-- Up to date: reported.
+local E = UpdateCore.new{ name = "knuthplass", title = "K", repo = "o/r", settings_key = "k2" }
 E.fetchManifest = function() return { version = "0.1.0", url = good.url, sha256 = good.sha256 } end
 E.check(plugin, true)
 settle()
-check(extra[1] and extra[1][1] == true and extra[1][2] == "notify" and extra[1][3] == "function", "after_check called")
-check(shown[#shown].text:find("up to date") and shown[#shown].text:find("Engine: fine."), "report includes both")
+check(shown[#shown].text:find("up to date"), "up to date reported")
 
 -- Failed check is reported, not thrown
 E.fetchManifest = function() return nil, "no route" end

@@ -133,7 +133,7 @@ def main() -> int:
     def quit_() -> None:
         time.sleep(3)
         try:
-            cmd("sp_quit")
+            cmd("athenaeum_quit")
         except (ValueError, OSError):
             pass
         try:
@@ -211,10 +211,7 @@ def main() -> int:
             zd.stop(state["process"])
         if not args.keep:
             shutil.rmtree(tmp, ignore_errors=True)
-    report["all_passed"] = all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps({"checks": checks, "all_passed": report["all_passed"]}, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks, brief=True)
 
 
 if __name__ == "__main__":

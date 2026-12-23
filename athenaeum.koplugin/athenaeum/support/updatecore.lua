@@ -28,7 +28,6 @@ settings, dialogs and the install itself stay in the UI process.
         settings = nil,                        -- optional: function() -> a LuaSettings
                                                -- to keep it in instead
         log_prefix = "Athenaeum:",
-        after_check = nil,                     -- optional, see check()
     }
     Updater.check(plugin, interactive)         -- plugin.path, plugin.version (from _meta.lua)
     Updater.scheduleCheck(plugin)              -- once per session, automatic
@@ -281,38 +280,19 @@ local function closeWidget(widget)
 end
 
 -- Runs fn (returns a small table) in a subprocess, then on_done(result) in
--- the UI process; result is { error = message } if it failed. Small: the
--- result goes through a pipe that is only read once the subprocess has
--- ended, so more than the pipe holds (64 KB) would never finish.
+-- the UI process; result is { error = message } if it failed.
 local function inBackground(fn, on_done)
-    local Guard = require("athenaeum/support/guard")
-    local Subprocess = require("athenaeum/support/subprocess")
-    local UIManager = require("ui/uimanager")
-    local pid, fd = Subprocess.start(function()
-        local ok, result = pcall(fn)
-        return ok and result or { error = tostring(result) }
-    end)
-    if not pid then
-        on_done({ error = tostring(fd) })
-        return
-    end
-    local job = { pid = pid, fd = fd }
-    local poll
-    poll = Guard.task("jobs", function()
-        local done, result = Subprocess.collect(job, "update result")
-        if not done then
-            UIManager:scheduleIn(0.5, poll)
-            return
-        end
-        on_done(result or { error = _("it stopped unexpectedly") })
-    end)
-    UIManager:scheduleIn(0.5, poll)
+    local started, err = require("athenaeum/support/subprocess").run(fn, {
+        name = "update result", interval = 0.5,
+        on_done = function(result) on_done(result or { error = _("it stopped unexpectedly") }) end,
+    })
+    if not started then on_done({ error = err }) end
 end
 
 -- One plugin's updater ------------------------------------------------------
 
 --- cfg: name, title, repo, settings_key, log_prefix, and optionally
--- release_tag (default: name), max_zip_size, after_check.
+-- release_tag (default: name), max_zip_size.
 function UpdateCore.new(cfg)
     local U = {
         name = assert(cfg.name),
@@ -481,12 +461,6 @@ function UpdateCore.new(cfg)
     -- needed and always report; automatic ones only run when connected
     -- and at most once per check_interval, and stay quiet unless there is an
     -- update to offer.
-    --
-    -- When the plugin is up to date, cfg.after_check(plugin, interactive,
-    -- mode, fetch, report) runs, for anything else to check (Knuth–Plass:
-    -- its engine). It may add lines to `report` and returns true if it
-    -- showed something itself. It runs in the UI process, where `fetch`
-    -- blocks.
     function U.check(plugin, interactive)
         if not plugin.path or not plugin.version then return end
         -- An update is already waiting for a restart.
@@ -511,10 +485,10 @@ function UpdateCore.new(cfg)
         end
 
         local function finish(progress, manifest, err)
-            local report = {}
+            local report
             if not manifest then
                 logger.warn(U.log_prefix, "update check failed:", err)
-                table.insert(report, T(_("Plugin: could not check (%1)."), tostring(err)))
+                report = T(_("Plugin: could not check (%1)."), tostring(err))
             else
                 settings = U.getSettings()
                 settings.last_check = os.time()
@@ -527,16 +501,12 @@ function UpdateCore.new(cfg)
                     else
                         offerUpdate(plugin, manifest, interactive)
                     end
-                    -- Anything else is checked once the new plugin runs.
                     return
                 end
-                table.insert(report, T(_("Plugin: up to date (%1)."), plugin.version))
+                report = T(_("Plugin: up to date (%1)."), plugin.version)
             end
-            local offered = cfg.after_check and cfg.after_check(plugin, interactive, mode, U.fetch, report)
             closeWidget(progress)
-            if interactive and not offered then
-                showInfo(table.concat(report, "\n"))
-            end
+            if interactive then showInfo(report) end
         end
 
         local function run()

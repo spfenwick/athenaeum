@@ -13,7 +13,7 @@ local logger = require("logger")
 local util = require("util")
 
 local Downloads = {
-    job = nil,   -- { pid, fd, req, t0 }
+    job = nil,   -- { req, t0 }
     queue = {},
 }
 
@@ -155,16 +155,9 @@ function Downloads.isQueued(id)
 end
 
 local startNext
-local poll
 
-local function pollDownload()
+local function jobDone(result)
     local job = Downloads.job
-    if not job then return end
-    local done, result = require("athenaeum/support/subprocess").collect(job, "download result")
-    if not done then
-        require("ui/uimanager"):scheduleIn(0.5, poll)
-        return
-    end
     result = result or { error = "the download stopped unexpectedly" }
     result.ms = require("athenaeum/support/timing").since(job.t0)
     Downloads.job = nil
@@ -173,25 +166,20 @@ local function pollDownload()
     startNext()
 end
 
-poll = function() return require("athenaeum/support/guard").call("jobs", pollDownload) end
-
 -- Starts req; if it can't be, tells it so.
 local function start(req)
     local server, url, path = req.server, req.url, req.path
-    local pid, fd = require("athenaeum/support/subprocess").start(function()
+    local started, start_err = require("athenaeum/support/subprocess").run(function()
         local Http = require("athenaeum/catalog/http")
-        local ok, res, err = pcall(Downloads.fetch, function(u, p) return Http.download(server, u, p) end,
-            url, path)
-        if not ok then return { error = tostring(res) } end
+        local res, err = Downloads.fetch(function(u, p) return Http.download(server, u, p) end, url, path)
         return res or { error = err }
-    end)
-    if not pid then
-        local ok, err = pcall(req.on_done, { error = "can't start the download: " .. tostring(fd) })
+    end, { name = "download result", interval = 0.5, on_done = jobDone })
+    if not started then
+        local ok, err = pcall(req.on_done, { error = "can't start the download: " .. start_err })
         if not ok then logger.warn("Athenaeum: after a download that didn't start:", err) end
         return
     end
-    Downloads.job = { pid = pid, fd = fd, req = req, t0 = require("athenaeum/support/timing").start() }
-    require("ui/uimanager"):scheduleIn(0.5, poll)
+    Downloads.job = { req = req, t0 = require("athenaeum/support/timing").start() }
 end
 
 -- Starts the first queued download that can be, unless one is running.

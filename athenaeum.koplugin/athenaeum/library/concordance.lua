@@ -79,7 +79,7 @@ function Library.links()
         if book and info and info.md5 and ((Library.by_title or {})[id] or not path:lower():match("%.epub$")) then
             out[#out + 1] = {
                 path = path, md5 = info.md5, uuids = { id:lower() }, title = book.title,
-                authors = book.authors and #book.authors > 0 and table.concat(book.authors, "\n") or nil,
+                authors = Virtual.listText(book, "authors"),
             }
         end
     end

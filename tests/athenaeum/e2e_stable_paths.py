@@ -166,14 +166,6 @@ EXTRA = """
         if type(open_tab) == "function" then pcall(open_tab, "books") end
         return { ok = ok, error = not ok and tostring(err) or nil }
     end
-    if kind == "sp_quit" then
-        UIManager:nextTick(function()
-            local FileManager = require("apps/filemanager/filemanager")
-            if FileManager.instance then FileManager.instance:onClose() end
-            UIManager:quit()
-        end)
-        return { ok = true }
-    end
 """
 
 
@@ -247,7 +239,7 @@ def main() -> int:
     def quit_() -> None:
         time.sleep(3)
         try:
-            cmd("sp_quit")
+            cmd("athenaeum_quit")
         except (ValueError, OSError):
             pass
         try:
@@ -356,10 +348,7 @@ def main() -> int:
         server.shutdown()
         if not args.keep:
             shutil.rmtree(tmp, ignore_errors=True)
-    report["all_passed"] = all(checks.values())
-    (args.out / "report.json").write_text(json.dumps(report, indent=2))
-    print(json.dumps({"checks": checks, "all_passed": report["all_passed"]}, indent=2))
-    return 0 if report["all_passed"] else 1
+    return harness.finish(args, report, checks, brief=True)
 
 
 if __name__ == "__main__":

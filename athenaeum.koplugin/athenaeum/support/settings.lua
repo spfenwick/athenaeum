@@ -64,12 +64,6 @@ function Settings.store()
     return store
 end
 
---- The shared settings file (a LuaSettings), opened once.
-function Settings.sharedStore()
-    open()
-    return shared
-end
-
 --- The plugin's settings, both files' keys in one table (read only: use
 -- save()).
 function Settings.all()

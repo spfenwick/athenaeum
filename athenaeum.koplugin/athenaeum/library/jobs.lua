@@ -55,11 +55,26 @@ function Library.fullSyncMode()
     return "weekly"
 end
 
--- What a job is called in messages ("Quick sync", "Full sync"...).
+-- The kinds of job (see Library.sync), and what each is called: in messages
+-- (name), when it's started by hand (started; the folder check says
+-- nothing), on the Status page while it runs (running) and in Timings
+-- (timing).
+Library.JOB_MODES = {
+    quick = { name = _("quick sync"), started = _("Athenæum: quick sync…"),
+        running = _("Quick sync running…"), timing = "sync (quick)" },
+    full = { name = _("full sync"), started = _("Athenæum: full sync…"),
+        running = _("Full sync running…"), timing = "sync (full)" },
+    scan = { name = _("folder check"), running = _("Checking the folder…"), timing = "folder check" },
+    covers = { name = _("cover download"), started = _("Athenæum: downloading covers…"),
+        running = _("Downloading covers…"), timing = "covers (all)" },
+    prefetch = { name = _("cover download"), started = _("Athenæum: downloading covers…"),
+        running = _("Downloading covers…"), timing = "covers (prefetch)" },
+}
+local JOB_MODES = Library.JOB_MODES
+
+-- escalated: a quick sync that became a full one.
 local function jobName(mode, escalated)
-    if escalated then mode = "full" end
-    return ({ quick = _("quick sync"), full = _("full sync"), scan = _("folder check"),
-        covers = _("cover download"), prefetch = _("cover download") })[mode] or mode
+    return JOB_MODES[escalated and "full" or mode].name
 end
 Library.jobName = jobName -- for the Status page (menu.lua)
 
@@ -160,9 +175,11 @@ local function syncOff(quiet)
 end
 Library.syncOff = syncOff -- for downloads (library.lua)
 
+local jobDone
+
 --- Starts a sync in a subprocess. mode: "quick", "full", "scan" (local
 -- files only), "covers" (all missing covers) or "prefetch" (some). quiet: no notifications unless something changed or failed.
--- opts: carried from one cover batch to the next (see pollJob).
+-- opts: carried from one cover batch to the next (see jobDone).
 function Library.sync(mode, quiet, opts)
     if syncOff(quiet) then return false end
     if Library.job then
@@ -185,23 +202,20 @@ function Library.sync(mode, quiet, opts)
         opts.retry_before, opts.manual = os.time(), not quiet
     end
     local db_path, wal, covers_dir = Library.dbPath(server), Device:canUseWAL(), Library.coversDir(server)
-    local pid, fd = Subprocess.start(function()
+    local started, err = Subprocess.run(function()
         return runJob(server, folder, mode, db_path, wal, covers_dir, opts)
-    end)
-    if not pid then
-        if not quiet then notify(T(_("Athenæum: %1 failed: %2"), jobName(mode), tostring(fd))) end
+    end, {
+        name = "sync result", interval = 1,
+        on_done = function(result) jobDone(Library.job, result) end,
+    })
+    if not started then
+        if not quiet then notify(T(_("Athenæum: %1 failed: %2"), jobName(mode), err)) end
         return false
     end
-    Library.job = { pid = pid, fd = fd, mode = mode, quiet = quiet, opts = opts, db_path = db_path,
+    Library.job = { mode = mode, quiet = quiet, opts = opts, db_path = db_path,
         started = os.time(), t0 = Timing.start() }
-    if not quiet and mode == "covers" then
-        notify(_("Athenæum: downloading covers…"))
-    elseif not quiet and mode == "full" then
-        notify(_("Athenæum: full sync…"))
-    elseif not quiet and mode ~= "scan" then
-        notify(_("Athenæum: quick sync…"))
-    end
-    UIManager:scheduleIn(1, Library.poll)
+    local message = JOB_MODES[mode].started
+    if message and not quiet then notify(message) end
     return true
 end
 
@@ -231,14 +245,9 @@ end
 
 Library._listingMayHaveChanged, Library._coversWanted = listingMayHaveChanged, coversWanted -- for tests
 
-local function pollJob()
-    local job = Library.job
-    if not job then return end
-    local done, result = Subprocess.collect(job, "sync result")
-    if not done then
-        UIManager:scheduleIn(1, Library.poll)
-        return
-    end
+-- A job finished: result is what runJob returned, { error }, or nil if its
+-- subprocess died.
+jobDone = function(job, result)
     Library.job = nil
     local is_covers = job.mode == "covers" or job.mode == "prefetch"
     local crashes = 0
@@ -252,18 +261,17 @@ local function pollJob()
         crashes = (job.opts.crashes or 0) + 1
         logger.warn("Athenaeum: cover download stopped unexpectedly, on book", id, book and book.title)
         if id and crashes <= MAX_CRASHES then
-            result = { mode = job.mode, covers = { fetched = 0, failed = 1, more = true } }
+            result = { covers = { fetched = 0, failed = 1, more = true } }
         else
-            result = { mode = job.mode, error = _("it stopped unexpectedly") }
+            result = { error = _("it stopped unexpectedly") }
         end
     end
-    result = result or { mode = job.mode, error = _("it stopped unexpectedly") }
+    result = result or { error = _("it stopped unexpectedly") }
+    result.mode = job.mode
     result.finished = os.time()
     Library.last_result = result
     logger.info("Athenaeum: sync done", result)
-    local label = ({ quick = "sync (quick)", full = "sync (full)", scan = "folder check",
-        covers = "covers (all)", prefetch = "covers (prefetch)" })[job.mode] or job.mode
-    if result.sync and result.sync.escalated then label = "sync (full)" end
+    local label = JOB_MODES[result.sync and result.sync.escalated and "full" or job.mode].timing
     Timing.record(label .. ": job", Timing.since(job.t0), "in the background, from start to result (checked every second)")
     if result.sync then Timing.recordAll(result.sync.timing, label .. ": ") end
     if result.covers then Timing.recordAll(result.covers.timing, label .. ": ") end
@@ -313,6 +321,7 @@ local function pollJob()
         Library.sync("prefetch", true)
     end
 end
+Library._jobDone = jobDone -- for tests
 
 --- Marks every downloaded cover out of date and downloads them all again
 -- (after a confirmation).
@@ -402,11 +411,8 @@ end
 local function backgroundCheck()
     if Library.job or not Library.server() then return end
     local mode = syncDue()
-    if mode == "full" then
-        Library.deferFullSync()
-        mode = nil
-    end
-    startAutomatic(mode or "scan")
+    if mode then startAutomatic(mode) end
+    if mode ~= "quick" then Library.sync("scan", true) end -- a quick sync checks the folder too
 end
 local scheduledCheck = Guard.task("jobs", backgroundCheck)
 
@@ -434,10 +440,6 @@ function Library.onFileManagerReady()
     Library.scheduleQuickstart()
     Timing.record(reopened and "startup: plugin (reopened)" or "startup: plugin", Timing.since(t_start),
         reopened and "catalog already loaded" or "catalog load")
-end
-
-function Library.poll()
-    return Guard.call("jobs", pollJob)
 end
 
 -- Network ----------------------------------------------------------------------

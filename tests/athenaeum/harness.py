@@ -4,8 +4,8 @@ and athenaeum.koplugin, in a temporary home with a test catalog.
 Nothing in the KOReader or ZenOS folders is changed: the runtime is staged
 in a temporary folder with symlinks, and settings go to a temporary
 KO_HOME. Uses ZenOS's own driver (spec/python) and test-driver plugin,
-extended with the commands in DRIVER_EXTENSION (scripts add their own to
-it before staging) and EXTRA_COMMANDS.
+extended with the commands in DRIVER_EXTENSION (scripts add their own with
+setup()).
 """
 
 from __future__ import annotations
@@ -94,8 +94,9 @@ def make_cover(path: Path, title: str, colour: tuple[int, int, int]) -> None:
     image.save(path, "JPEG", quality=90)
 
 
-# Driver commands, in the test-driver plugin's dispatch (Lua).
-DRIVER_EXTENSION = """
+# Driver commands every script has, in the test-driver plugin's dispatch
+# (Lua). setup() adds the script's own.
+DRIVER_EXTENSION = r"""
     if kind == "athenaeum_state" then
         local windows, banner = {}, false
         for _i, window in ipairs(UIManager._window_stack) do
@@ -119,10 +120,6 @@ DRIVER_EXTENSION = """
         end
         return { ok = false, error = "no dialog on top" }
     end
-"""
-
-# Commands Session uses (add them to DRIVER_EXTENSION to use Session).
-EXTRA_COMMANDS = """
     if kind == "athenaeum_listing" then
         local FileManager = require("apps/filemanager/filemanager")
         local fc = FileManager.instance and FileManager.instance.file_chooser
@@ -143,7 +140,152 @@ EXTRA_COMMANDS = """
         end)
         return { ok = true }
     end
+    if kind == "athenaeum_timings" then
+        local Timing = package.loaded["athenaeum/support/timing"]
+        local text = Timing.text()
+        if params.show then
+            UIManager:show(require("ui/widget/textviewer"):new{
+                title = "Athenaeum timings", text = text, monospace_font = false })
+        end
+        return { ok = true, text = text }
+    end
+    -- The books on screen, the catalog's last job and its numbers.
+    if kind == "athenaeum_visible" then
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
+        local Covers = package.loaded["athenaeum/catalog/covers"]
+        local Library = package.loaded["athenaeum/library"]
+        local FileManager = require("apps/filemanager/filemanager")
+        local fc = FileManager.instance and FileManager.instance.file_chooser
+        local items, seen = {}, {}
+        local function walk(w, depth)
+            if type(w) ~= "table" or seen[w] or depth > 40 then return end
+            seen[w] = true
+            local e = w.entry
+            if type(e) == "table" and e.path and type(w.dimen) == "table" and w.dimen.x then
+                local b = Virtual.by_path[e.path]
+                -- A downloaded cover is in cover_file (b.cover is false when
+                -- it couldn't be decoded).
+                items[#items + 1] = { path = e.path, virtual = b ~= nil,
+                    cover = b and b.cover_file ~= nil and b.cover ~= false or false,
+                    failed = b and b.cover_failed ~= nil or false }
+            end
+            for _i, c in ipairs(w) do walk(c, depth + 1) end
+        end
+        if fc then walk(fc.item_group or fc, 0) end
+        local job = Library.job
+        return { ok = true, page = fc and fc.page, items = items, covers_busy = Covers.busy(),
+            library_job = job and job.mode or false, stats = Library.stats,
+            last_result = Library.last_result, lua_kb = math.floor(collectgarbage("count")) }
+    end
+    -- Tells KOReader it's offline, or online again (broadcast: Wi-Fi connected).
+    if kind == "cl_set_online" then
+        local NetworkMgr = require("ui/network/manager")
+        if params.online then
+            if NetworkMgr._cl_orig_isConnected then
+                NetworkMgr.isConnected = NetworkMgr._cl_orig_isConnected
+                NetworkMgr._cl_orig_isConnected = nil
+            end
+            if params.broadcast then
+                UIManager:broadcastEvent(require("ui/event"):new("NetworkConnected"))
+            end
+        else
+            NetworkMgr._cl_orig_isConnected = NetworkMgr._cl_orig_isConnected or NetworkMgr.isConnected
+            NetworkMgr.isConnected = function() return false end
+        end
+        return { ok = true }
+    end
+    -- A cloud book's details sheet: its buttons, one of them pressed with press.
+    if kind == "cl_details_buttons" then
+        local Library = package.loaded["athenaeum/library"]
+        local rows = Library.detailsButtons(params.id, Library.bookDetails(params.id), function() end)
+        local texts = {}
+        for r, row in ipairs(rows) do
+            for c, b in ipairs(row) do
+                table.insert(texts, { row = r, col = c, text = b.text, enabled = b.enabled ~= false })
+            end
+        end
+        if params.press then rows[params.row][params.col].callback() end
+        return { ok = true, buttons = texts }
+    end
+    if kind == "cl_book_state" then
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
+        local Library = package.loaded["athenaeum/library"]
+        local Downloads = package.loaded["athenaeum/folder/downloads"]
+        local file = Library.matched and Library.matched[params.id]
+        local details = Library.bookDetails(params.id)
+        local lfs = require("libs/libkoreader-lfs")
+        local ReaderUI = package.loaded["apps/reader/readerui"]
+        -- A cloud book is in Virtual.by_id; once downloaded, it's a matched
+        -- file at the same path.
+        return { ok = true, cloud_entry = Virtual.by_id[params.id] ~= nil, file = file or false,
+            file_mtime = file and lfs.attributes(file, "modification") or false,
+            added = details and details.added or false,
+            downloading = Downloads.busy(),
+            reader_open = ReaderUI ~= nil and ReaderUI.instance ~= nil,
+            reader_file = ReaderUI and ReaderUI.instance and ReaderUI.instance.document
+                and ReaderUI.instance.document.file or false }
+    end
+    -- File search: ZenOS's (zen, in path or several roots) or KOReader's.
+    -- substring: ZenOS's setting (left as it is by default).
+    if kind == "srch" then
+        local fm = require("apps/filemanager/filemanager").instance
+        local fs = fm.filesearcher
+        local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
+        if fs.booklist_menu then fs.booklist_menu.close_callback() end
+        local cfg = require("config/manager").get()
+        if params.substring ~= nil then
+            cfg.search = cfg.search or {}
+            cfg.search.substring = params.substring
+        end
+        cfg.features.search = params.zen
+        FileSearcher.search_string = params.query
+        FileSearcher.search_hash = nil
+        fs.include_subfolders = true
+        fs.case_sensitive = false
+        fs.use_patterns = false
+        fs.include_metadata = true
+        if params.roots then
+            fs._zen_search_paths = params.roots
+            FileSearcher.search_path = params.roots[1]
+        elseif params.zen then
+            -- As ZenOS's search dialog sets them (its getList searches each).
+            fs._zen_search_paths = { params.path }
+            FileSearcher.search_path = params.path
+        else
+            fs._zen_search_paths = nil
+            FileSearcher.search_path = params.path
+        end
+        require("ui/trapper"):wrap(function() fs:doSearch() end)
+        return { ok = true }
+    end
+    if kind == "srch_results" then
+        local fs = require("apps/filemanager/filemanager").instance.filesearcher
+        local menu = fs.booklist_menu
+        local Virtual = package.loaded["athenaeum/zenos/virtual"]
+        local out = {}
+        if menu then
+            for _i, item in ipairs(menu.item_table or {}) do
+                out[#out + 1] = { path = item.path, cloud = Virtual.isVirtual(item.path),
+                    title = item.doc_props and item.doc_props.display_title or false }
+            end
+        end
+        local Guard = package.loaded["athenaeum/support/guard"]
+        local top = UIManager._window_stack[#UIManager._window_stack]
+        local w = top and top.widget
+        return { ok = true, open = menu ~= nil, items = out, search_ok = Guard.ok("search"),
+            status = Guard.statusText(), top_text = w and (w.text or (w[1] and w[1].text)) or false }
+    end
+    if kind == "srch_tap" then
+        local menu = require("apps/filemanager/filemanager").instance.filesearcher.booklist_menu
+        for _i, item in ipairs(menu.item_table) do
+            if item.path == params.path then menu:onMenuSelect(item) return { ok = true } end
+        end
+        return { ok = false }
+    end
 """
+
+# A Kobo Forma's screen, for Session.start's env_overrides.
+FORMA = {"EMULATE_READER_W": "1440", "EMULATE_READER_H": "1920", "EMULATE_READER_DPI": "300"}
 
 
 def setup(*extensions: str, catalog: bool = False):
@@ -420,3 +562,15 @@ def summary(listing: dict, expected: list[str], unexpected: list[str]) -> dict:
         "stale_present": [p.rsplit("/", 1)[-1] for p in unexpected if p in files],
         "files": len(files),
     }
+
+
+def finish(args, report: dict, checks: dict, brief: bool = False) -> int:
+    """An e2e script's end: adds checks to the report, writes it to
+    report.json in --out and prints it (brief: only the checks). Returns the
+    exit code: 0 if every check passed, and there were any."""
+    report["checks"] = checks
+    report["all_passed"] = bool(checks) and all(checks.values())
+    (args.out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    shown = {"checks": checks, "all_passed": report["all_passed"]} if brief else report
+    print(json.dumps(shown, indent=2))
+    return 0 if report["all_passed"] else 1

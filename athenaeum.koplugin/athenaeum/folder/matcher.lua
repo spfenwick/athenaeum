@@ -32,6 +32,7 @@ Only files directly in the folder are considered.
 
 local lfs = require("libs/libkoreader-lfs")
 local Feed = require("athenaeum/catalog/feed")
+local Names = require("athenaeum/folder/names")
 
 local Matcher = {}
 
@@ -48,11 +49,11 @@ function Matcher.normalize(s)
 end
 local normalize = Matcher.normalize
 
+-- "epub", "kepub" (for ".kepub.epub" too), "pdf"…; "" for none.
 local function extension(name)
-    local ext = name:match("%.([^.]+)$")
-    ext = ext and ext:lower()
-    if ext == "epub" and name:lower():match("%.kepub%.epub$") then ext = "kepub" end
-    return ext
+    local _stem, suffix = Names.split(name)
+    suffix = suffix:lower()
+    return suffix == "kepub.epub" and "kepub" or suffix
 end
 
 local UUID = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
@@ -88,7 +89,7 @@ end
 
 --- "Author - Title" (KOReader's OPDS download name), or just a title.
 function Matcher.fromFilename(name)
-    local stem = name:gsub("%.kepub%.epub$", ""):gsub("%.[^.]+$", "")
+    local stem = Names.split(name)
     local author, title = stem:match("^(.-) %- (.+)$")
     if author then return { title = title, authors = { author }, uuids = {} } end
     return { title = stem, authors = {}, uuids = {} }
@@ -100,7 +101,7 @@ local function eachBookFile(folder, fn)
     for name in iter, dir do
         if name:sub(1, 1) ~= "." then
             local ext = extension(name)
-            if ext and BOOK_EXTENSIONS[ext] then
+            if BOOK_EXTENSIONS[ext] then
                 local path = folder .. "/" .. name
                 local attr = lfs.attributes(path)
                 if attr and attr.mode == "file" then fn(path, name, ext, attr) end

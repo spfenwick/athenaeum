@@ -23,16 +23,13 @@ brought up to date after each load (Library.refreshCatalogMetadata).
 local logger = require("logger")
 
 local Guard = require("athenaeum/support/guard")
+local Virtual = require("athenaeum/zenos/virtual")
 local ZenSource = require("athenaeum/zenos/zenos_source")
 local Library = require("athenaeum/library")
 
 local catalogIdForFile = Library.catalogIdForFile
 
 local CATALOG_FIELDS = { "title", "authors", "series", "series_index", "keywords" }
-
-local function joined(list)
-    return type(list) == "table" and #list > 0 and table.concat(list, "\n") or nil
-end
 
 --- The catalog's metadata for a book file in the library folder, as
 -- KOReader's book props: { title, authors, series, series_index, keywords },
@@ -46,10 +43,10 @@ function Library.catalogProps(path)
         if value ~= nil and value ~= "" then props[key] = value end
     end
     set("title", book.title)
-    set("authors", joined(book.authors))
+    set("authors", Virtual.listText(book, "authors"))
     set("series", book.series)
     if book.series then set("series_index", tonumber(book.series_index)) end
-    set("keywords", joined(book.tags))
+    set("keywords", Virtual.listText(book, "tags"))
     return next(props) and props or nil
 end
 

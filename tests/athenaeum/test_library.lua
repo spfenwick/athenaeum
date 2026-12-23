@@ -92,23 +92,19 @@ do
     -- An automatic sync that couldn't reach the server says nothing; one
     -- asked for still reports it.
     do
-        local ffiutil = require("ffi/util")
         local NetworkMgr = require("ui/network/manager")
         local UIManager = require("ui/uimanager")
-        local real = { ffiutil.isSubProcessDone, ffiutil.readAllFromFD, Library.syncIfDue,
-            package.loaded["ui/widget/notification"], UIManager.scheduleIn, NetworkMgr.isConnected,
+        local real = { package.loaded["ui/widget/notification"], UIManager.scheduleIn, NetworkMgr.isConnected,
             Library.last_result }
         local notified = {}
         package.loaded["ui/widget/notification"] = {
             SOURCE_ALWAYS_SHOW = 1, notify = function(_self, text) notified[#notified + 1] = text end,
         }
-        ffiutil.isSubProcessDone = function() return true end
         UIManager.scheduleIn = function() end
         NetworkMgr.isConnected = function() return false end
         local function finish(job, err)
-            ffiutil.readAllFromFD = function() return require("dump")({ mode = job.mode, error = err }) end
             Library.job = job
-            Library.poll()
+            Library._jobDone(job, { mode = job.mode, error = err })
         end
         finish({ mode = "quick", quiet = true, opts = {}, t0 = 0 }, "Network error: timeout")
         eq(#notified, 0, "automatic, network error: no notification")
@@ -116,9 +112,12 @@ do
         eq(#notified, 1, "automatic, another error: still reported")
         finish({ mode = "quick", quiet = false, opts = {}, t0 = 0 }, "Network error: timeout")
         eq(#notified, 2, "asked for: a network error reported")
-        ffiutil.isSubProcessDone, ffiutil.readAllFromFD, Library.syncIfDue = real[1], real[2], real[3]
-        package.loaded["ui/widget/notification"], UIManager.scheduleIn, NetworkMgr.isConnected = real[4], real[5], real[6]
-        Library.job, Library.last_result = nil, real[7]
+        -- The job's own code failed: no mode in the result.
+        Library.job = { mode = "quick", quiet = false, opts = {}, t0 = 0 }
+        Library._jobDone(Library.job, { error = "database is locked" })
+        eq(notified[3], "Athenæum: quick sync failed: database is locked", "an error in the job itself: reported")
+        package.loaded["ui/widget/notification"], UIManager.scheduleIn, NetworkMgr.isConnected = real[1], real[2], real[3]
+        Library.job, Library.last_result = nil, real[4]
     end
 
     -- A quick sync that found nothing doesn't reload the listing or fetch covers.
@@ -143,19 +142,18 @@ do
     -- Covers that haven't changed (304): their stale marks are loaded away
     -- once, after the last batch.
     do
-        local Subprocess, Covers = require("athenaeum/support/subprocess"), T.Covers
-        local real = { Subprocess.collect, Library.load, Library.sync, Covers.canFetch, Library.notify, Library.last_result }
-        local loads, next_opts, result, starts = 0, nil, nil, true
-        Subprocess.collect = function() return true, result end
+        local Covers = T.Covers
+        local real = { Library.load, Library.sync, Covers.canFetch, Library.notify, Library.last_result }
+        local loads, next_opts, starts = 0, nil, true
         Library.load = function() loads = loads + 1 end
         Library.sync = function(_mode, _quiet, opts) next_opts = opts return starts end
         Covers.canFetch = function() return true end
         Library.notify = function() end
         local function batch(covers)
-            result = { mode = "covers", covers = covers }
-            Library.job = { mode = "covers", opts = next_opts or {}, t0 = 0 }
+            local job = { mode = "covers", opts = next_opts or {}, t0 = 0 }
+            Library.job = job
             loads, next_opts = 0, nil
-            Library.poll()
+            Library._jobDone(job, { mode = "covers", covers = covers })
             return loads
         end
         eq(batch({ fetched = 0, failed = 0, unchanged = 50, more = true }), 0, "all unchanged, more to come: not yet")
@@ -168,8 +166,8 @@ do
         starts = false
         eq(batch({ fetched = 0, failed = 0, unchanged = 3, more = true }), 1, "the next batch can't start: loaded")
         Library.job = nil
-        Subprocess.collect, Library.load, Library.sync, Covers.canFetch, Library.notify, Library.last_result =
-            real[1], real[2], real[3], real[4], real[5], real[6]
+        Library.load, Library.sync, Covers.canFetch, Library.notify, Library.last_result =
+            real[1], real[2], real[3], real[4], real[5]
     end
 
     Library.save("quick_sync", "never")
@@ -939,9 +937,7 @@ do
     eq(Library.statusSummary(), "Status: catalog not found", "status: chosen catalog missing")
     local server = { url = "http://status.invalid/opds", username = "u" }
     Library.server = function() return server end
-    local store = Library.openStore(server)
-    store:setMeta("last_sync", tostring(os.time() - 5))
-    store:close()
+    Library.withStore(server, function(store) store:setMeta("last_sync", tostring(os.time() - 5)) end)
     eq(Library.statusSummary(), "Status: synced just now", "status: last sync")
     Library.job = { mode = "quick" }
     eq(Library.statusSummary(), "Status: syncing…", "status: syncing")
@@ -1032,9 +1028,9 @@ do
 
     -- Nor while covers are being downloaded.
     local fourth = { url = "https://fourth.example.org/opds", username = "u" }
-    Covers.job = { pid = 1, fd = 1, books = {} }
+    Covers.job = { books = {} }
     check(not Library.moveCatalog(new, fourth), "not moved while covers download")
-    Covers.job, Covers.sleep_job = nil, { pid = 1, fd = 1 }
+    Covers.job, Covers.sleep_job = nil, { id = "x" }
     check(not Library.moveCatalog(new, fourth), "nor while the sleep screen's cover does")
     Covers.sleep_job = nil
     check(lfs.attributes(Library.dbPath(new), "mode") == "file", "nothing moved")
@@ -1077,7 +1073,7 @@ do
 
         -- In use by another process: not moved.
         local user = Store.open(db3, true)
-        user:begin()
+        user:run("BEGIN;")
         user:getMeta("kept")
         local writer = Store.open(db3, true)
         writer:setMeta("more", "1")
